@@ -7,4 +7,4 @@
 	branch = feature/a2-simd-parametric-core
 [submodule "external/AudioDSPTools"]
 	path = external/AudioDSPTools
-	url = https://github.com/sdatkinson/AudioDSPTools.git
+	url = https://github.com/DLC86/AudioDSPTools.git
