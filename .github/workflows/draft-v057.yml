@@ -8,10 +8,13 @@ on:
 
 concurrency:
   group: pnam-player-draft-057
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 permissions:
   contents: read
+
+env:
+  GH_REPO: ${{ github.repository }}
 
 jobs:
   prepare-draft:
