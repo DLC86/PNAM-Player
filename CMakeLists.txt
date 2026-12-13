@@ -32,7 +32,7 @@ set(NAM_CORE_NAM_DIR ${NAM_CORE_DIR}/NAM)
 set(NAM_CORE_EIGEN_DIR ${NAM_CORE_DIR}/Dependencies/eigen)
 set(NAM_CORE_NLOHMANN_DIR ${NAM_CORE_DIR}/Dependencies/nlohmann)
 
-if(NOT EXISTS ${AUDIODSPTOOLS_DIR}/dsp/ResamplingContainer/ResamplingContainer.h)
+if(NOT EXISTS ${AUDIODSPTOOLS_DIR}/dsp/ResamplingContainer/LanczosResamplingContainer.h)
   message(FATAL_ERROR
     "Missing AudioDSPTools dependency at ${AUDIODSPTOOLS_DIR}. "
     "Run: git submodule update --init --recursive")

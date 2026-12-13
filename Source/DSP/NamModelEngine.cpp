@@ -20,7 +20,7 @@ inline constexpr double PI = std::numbers::pi_v<double>;
 #define DEFAULT_BLOCK_SIZE 1024
 #endif
 
-#include "dsp/ResamplingContainer/ResamplingContainer.h"
+#include "dsp/ResamplingContainer/LanczosResamplingContainer.h"
 #include "get_dsp.h"
 #include "favero_pnam.h"
 #include "wavenet/a2_fast.h"
@@ -229,7 +229,7 @@ struct NamModelEngine::ResamplerState {
   explicit ResamplerState(double renderingSampleRate) : resampler(renderingSampleRate) {}
 
   std::function<void(NAM_SAMPLE**, NAM_SAMPLE**, int)> blockProcessFunc;
-  ::dsp::ResamplingContainer<NAM_SAMPLE, 1, 12> resampler;
+  ::dsp::LanczosResamplingContainer<NAM_SAMPLE, 1, 12> resampler;
 };
 
 NamModelEngine::NamModelEngine() = default;
