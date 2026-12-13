@@ -2,7 +2,7 @@ name: PNAM Player 0.5.7 draft
 
 on:
   push:
-    branches: [main, release/v0.5.7]
+    branches: [release/v0.5.7]
     paths: ['.github/workflows/draft-v057.yml']
   workflow_dispatch:
 
