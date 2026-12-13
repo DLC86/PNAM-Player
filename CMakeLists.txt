@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(NamParametricPlugin VERSION 0.5.6)
+project(NamParametricPlugin VERSION 0.5.7)
 
 include(CTest)
 

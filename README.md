@@ -11,7 +11,7 @@ Available as VST3 and Standalone on Windows, macOS and Linux, and as AU on macOS
 The player shares its native optimized parametric inference core with the
 Compare page of [ParaNAM Trainer](https://github.com/DLC86/ParaNAM-Trainer).
 
-[Downloads](https://github.com/DLC86/NamParametricPlugin/releases) · [0.5.6 release notes](docs/release-0.5.6.md) · [Credits](#credits)
+[Downloads](https://github.com/DLC86/PNAM-Player/releases) · [0.5.7 release notes](docs/release-0.5.7.md) · [Credits](#credits)
 
 ## Features
 
@@ -90,7 +90,7 @@ background.
 ## Downloads and installation
 
 Download the package for your operating system and plugin format from the
-[Releases page](https://github.com/DLC86/NamParametricPlugin/releases).
+[Releases page](https://github.com/DLC86/PNAM-Player/releases).
 Package names below use the 0.5.6 naming convention; a version is available
 to ordinary users once its release is published.
 
@@ -102,14 +102,14 @@ to ordinary users once its release is published.
 
 ### Windows
 
-Extract PNAM-Player-0.5.6-Windows-VST3.zip and copy the complete
+Extract PNAM-Player-0.5.7-Windows-VST3.zip and copy the complete
 PNAM Player.vst3 bundle to:
 
 ```text
 C:\Program Files\Common Files\VST3\
 ```
 
-For standalone use, extract PNAM-Player-0.5.6-Windows-Standalone.zip and
+For standalone use, extract PNAM-Player-0.5.7-Windows-Standalone.zip and
 run PNAM Player.exe. Keep accompanying package files together. Rescan
 plugins in your DAW if required.
 
@@ -121,7 +121,7 @@ the audio settings.
 
 ### macOS
 
-Extract the desired PNAM-Player-0.5.6-macOS-*.zip package.
+Extract the desired PNAM-Player-0.5.7-macOS-*.zip package.
 
 - VST3: copy PNAM Player.vst3 to ~/Library/Audio/Plug-Ins/VST3/
 - AU: copy PNAM Player.component to ~/Library/Audio/Plug-Ins/Components/
@@ -147,7 +147,7 @@ after granting a previously denied permission if needed.
 
 ### Linux
 
-Extract PNAM-Player-0.5.6-Linux-x86_64-VST3.tar.gz into the VST3 directory
+Extract PNAM-Player-0.5.7-Linux-x86_64-VST3.tar.gz into the VST3 directory
 (usually ~/.vst3/), preserving the full PNAM Player.vst3 bundle. Rescan
 plugins in the DAW. For standalone, extract the corresponding
 Standalone.tar.gz and run the PNAM Player executable.
@@ -278,14 +278,14 @@ shared parametric HyperA2/FiLMA2 runtime. Native ParametricNAM v1 support builds
 
 See [CREDITS.md](CREDITS.md) for the full attribution overview and
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for license notices. Current release
-sources are maintained on [main](https://github.com/DLC86/NamParametricPlugin/tree/main).
+sources are maintained on [main](https://github.com/DLC86/PNAM-Player/tree/main).
 
 ## Development
 
 Clone the repository with its pinned submodules:
 
 ```bash
-git clone --recurse-submodules https://github.com/DLC86/NamParametricPlugin.git
+git clone --recurse-submodules https://github.com/DLC86/PNAM-Player.git
 cd NamParametricPlugin
 git submodule update --init --recursive
 ```
@@ -329,7 +329,7 @@ ctest --test-dir build/mac-release --output-on-failure --no-tests=error -R '^(st
 ```
 
 Use the corresponding preset and build directory on Windows or Linux
-(and xvfb-run -a for headless Linux GUI tests). The 0.5.6 draft build
+(and xvfb-run -a for headless Linux GUI tests). The release build
 workflow verifies these tests on all three platforms before packaging.
 
 Additional HyperA2 processor/switch-combination tests and model fixtures are

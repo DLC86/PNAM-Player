@@ -23,7 +23,7 @@ constexpr int kMaxHeight = 900;
 constexpr int kAboutButtonSize = 22;
 constexpr int kAboutButtonMargin = 14;
 constexpr int kUpdateLedSize = 21;
-constexpr auto kReleaseApi = "https://api.github.com/repos/DLC86/NamParametricPlugin/releases?per_page=20";
+constexpr auto kReleaseApi = "https://api.github.com/repos/DLC86/PNAM-Player/releases?per_page=20";
 
 std::optional<std::array<int, 3>> ParseReleaseVersion(juce::String value) {
   value = value.trim();
@@ -69,7 +69,7 @@ NamParametricPluginAudioProcessorEditor::CheckLatestRelease() {
       }
     }
     if (versionText.isNotEmpty()) {
-      const juce::String uri = "https://github.com/DLC86/NamParametricPlugin/releases/tag/v" + versionText;
+      const juce::String uri = "https://github.com/DLC86/PNAM-Player/releases/tag/v" + versionText;
       return VersionNotice{versionText, uri};
     }
   } catch (...) {

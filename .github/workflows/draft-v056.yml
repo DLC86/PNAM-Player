@@ -1,14 +1,6 @@
 name: PNAM Player 0.5.6 draft refresh
 
 on:
-  push:
-    branches: [main]
-    paths-ignore:
-      - 'README.md'
-      - 'CREDITS.md'
-      - 'docs/release-0.5.6.md'
-      - '.github/workflows/draft-v056-notes.yml'
-      - '.github/workflows/draft-v056.yml'
   workflow_dispatch:
 
 concurrency:
