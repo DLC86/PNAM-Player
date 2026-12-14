@@ -2,6 +2,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 
 #include "NamParametricPluginProcessor.h"
@@ -65,6 +66,28 @@ int main(int argc, const char* const* argv) {
     const auto input = manifest.at("input").get<std::vector<float>>();
     const auto& expected = manifest.at("cases")[0].at("expected");
     const juce::File modelFile(juce::String((directory / "hyper_a2_low_rank.nam").string()));
+
+    // Test the actual host callback, including later chunks and both channels.
+    for (float fault : {2.6f, -2.6f, std::numeric_limits<float>::infinity(),
+                        std::numeric_limits<float>::quiet_NaN()}) {
+      NamParametricPluginAudioProcessor safety;
+      safety.prepareToPlay(48000.0, 64);
+      juce::AudioBuffer<float> block(2, 129);
+      juce::MidiBuffer midi;
+      block.clear();
+      block.setSample(0, 0, 0.25f);
+      safety.processBlock(block, midi);
+      Check(block.getSample(0, 0) == 0.25f, "Safety changed normal audio");
+      block.clear();
+      block.setSample(0, 0, 0.25f);
+      block.setSample(0, 128, fault);
+      safety.processBlock(block, midi);
+      Check(block.getMagnitude(0, 129) == 0.0f, "Safety did not mute the full block");
+      Check(safety.GetOutputSafetyStatus().isNotEmpty(), "Missing safety diagnostics");
+      block.setSample(0, 0, 0.25f);
+      safety.processBlock(block, midi);
+      Check(block.getMagnitude(0, 129) == 0.0f, "Safety mute must remain latched");
+    }
 
     NamParametricPluginAudioProcessor processor;
     Check(processor.GetModelSize() == ModelSize::Full, "New instances must default to Full");
