@@ -1,6 +1,12 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(NamParametricPlugin VERSION 0.5.7)
+# Set Apple deployment and architectures before toolchain detection, including JUCE.
+if(CMAKE_HOST_APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum supported macOS version")
+  set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "macOS architectures" FORCE)
+endif()
+
+project(NamParametricPlugin VERSION 0.5.8)
 
 include(CTest)
 
@@ -8,7 +14,8 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 if(APPLE)
-  set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "macOS architectures" FORCE)
+  # Fail on calls to newer macOS APIs unless they are protected by availability checks.
+  add_compile_options(-Werror=unguarded-availability-new)
 endif()
 
 if(WIN32)

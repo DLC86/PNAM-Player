@@ -1,7 +1,7 @@
 #include "NamParametricPluginProcessor.h"
 
 #include <algorithm>
-#include <charconv>
+#include "DSP/ControlValueText.h"
 #include <chrono>
 #include <cmath>
 
@@ -39,10 +39,7 @@ juce::String LegalExportName(const juce::String& text) {
 }
 
 juce::String ControlValueText(float value) {
-  // Shortest decimal that round-trips to the actual float used by the model.
-  char buffer[64];
-  const auto converted = std::to_chars(std::begin(buffer), std::end(buffer), value);
-  return juce::String::fromUTF8(buffer, static_cast<int>(converted.ptr - buffer));
+  return juce::String(namparametric::dsp::FormatControlValue(value));
 }
 
 std::vector<NamParametricPluginAudioProcessor::RuntimeParameterInfo> ConvertRuntimeParameters(

@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <juce_audio_devices/juce_audio_devices.h>
 
+#include "DSP/ControlValueText.h"
 #include "NamParametricPluginProcessor.h"
 #include "UI/ModelBarComponent.h"
 #include "get_dsp.h"
@@ -400,6 +401,23 @@ void TestStaticOutputModeStability(const std::filesystem::path& directory) {
   }
 }
 
+void TestControlValueFormatting() {
+  using namparametric::dsp::FormatControlValue;
+  Check(FormatControlValue(6.5f) == "6.5", "Control value formatting changed");
+  Check(FormatControlValue(0.1f) == "0.1", "Float32 decimal is not compact");
+  Check(FormatControlValue(1000.0f) == "1000", "Fixed notation should win");
+  Check(FormatControlValue(-0.0f) == "-0", "Signed zero was lost");
+  for (float value : {0.1f, -6.5f, 0.00012345678f, std::nextafter(1.0f, 2.0f),
+                      std::numeric_limits<float>::denorm_min(),
+                      std::numeric_limits<float>::max()}) {
+    std::istringstream stream(FormatControlValue(value));
+    stream.imbue(std::locale::classic());
+    double parsed = 0.0;
+    Check((stream >> parsed) && stream.eof() && static_cast<float>(parsed) == value,
+          "Export control text did not round-trip to float32");
+  }
+}
+
 void TestSnapshotAndFiles(const std::filesystem::path& directory) {
   Processor processor;
   Check(!processor.CanExportStaticModel() && !processor.CreateStaticExportSnapshot(),
@@ -523,6 +541,7 @@ int main(int argc, const char* const* argv) {
     std::filesystem::create_directories(directory);
     TestBaking(directory);
     TestStaticOutputModeStability(directory);
+    TestControlValueFormatting();
     TestSnapshotAndFiles(directory);
     TestControlTransitions(directory, MakeHyper(3, false), MakeA2(false));
     std::cout << "All static NAM export tests passed\n";
