@@ -174,8 +174,9 @@ void NamParametricPluginAudioProcessorEditor::UpdateRuntimeParameterValues() {
 
 void NamParametricPluginAudioProcessorEditor::UpdateModelBarInfo() {
   const bool loaded = mProcessor.HasModelLoaded();
-  const auto text =
-      loaded ? juce::File(mProcessor.GetModelPath()).getFileName() : mProcessor.GetStatusText();
+  const auto safety = mProcessor.GetOutputSafetyStatus();
+  const auto text = safety.isNotEmpty() ? safety :
+      (loaded ? juce::File(mProcessor.GetModelPath()).getFileName() : mProcessor.GetStatusText());
   mModelBar.SetModelInfo(loaded, text);
   mModelBar.SetSizeSelection(mProcessor.SupportsModelSizeSelection(),
                              mProcessor.GetModelSize() == namparametric::dsp::ModelSize::Full);

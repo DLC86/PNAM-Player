@@ -77,6 +77,7 @@ class NamParametricPluginAudioProcessor final : public juce::AudioProcessor, pri
   void LoadModelAsync(const juce::File& modelFile);
   void ClearModel();
   juce::String GetStatusText() const;
+  juce::String GetOutputSafetyStatus() const;
   juce::String GetModelPath() const;
   bool HasModelLoaded() const;
   bool SupportsModelSizeSelection() const;
@@ -223,6 +224,9 @@ class NamParametricPluginAudioProcessor final : public juce::AudioProcessor, pri
   std::shared_ptr<RuntimeParameterMailbox> mRuntimeParameterMailbox;
   std::shared_ptr<const nlohmann::json> mExportSource;
 
+  enum class SafetyFault : int { None, Input, NeuralOutput, IrOutput, FinalOutput };
+  // Latched for the lifetime of the instance. Never reset/allocate a DSP in processBlock().
+  std::atomic<SafetyFault> mSafetyFault{SafetyFault::None};
   std::vector<float> mInputScratch;
   std::vector<float> mOutputScratch;
   std::vector<float> mIrOutputScratch;

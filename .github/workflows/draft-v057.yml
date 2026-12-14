@@ -2,7 +2,7 @@ name: PNAM Player 0.5.7 draft
 
 on:
   push:
-    branches: [main, release/v0.5.7]
+    branches: [release/v0.5.7]
     paths: ['.github/workflows/draft-v057.yml']
   workflow_dispatch:
 
@@ -55,10 +55,10 @@ jobs:
         run: cmake --preset mac-release -DNAM_PARAMETRIC_BUILD_TESTS=ON
 
       - name: Build
-        run: cmake --build --preset mac-release --parallel 3 --target NamParametricPlugin_VST3 NamParametricPlugin_AU NamParametricPlugin_Standalone static_export_test hyper_a2_engine_test ir_normalization_test nam_model_smoke_test
+        run: cmake --build --preset mac-release --parallel 3 --target NamParametricPlugin_VST3 NamParametricPlugin_AU NamParametricPlugin_Standalone static_export_test hyper_a2_engine_test ir_normalization_test nam_model_smoke_test hyper_a2_processor_test
 
       - name: Verify audio, calibration and control smoothing
-        run: ctest --test-dir build/mac-release --output-on-failure --no-tests=error -R '^(static_export|hyper_a2_engine|ir_normalization|favero_pnam)$'
+        run: ctest --test-dir build/mac-release --output-on-failure --no-tests=error -R '^(static_export|hyper_a2_engine|hyper_a2_processor|ir_normalization|favero_pnam)$'
 
       - name: Package artifacts
         run: |
@@ -115,10 +115,10 @@ jobs:
         run: cmake --preset windows-release -DNAM_PARAMETRIC_BUILD_TESTS=ON
 
       - name: Build
-        run: cmake --build --preset windows-release --parallel 3 --target NamParametricPlugin_VST3 NamParametricPlugin_Standalone static_export_test hyper_a2_engine_test ir_normalization_test nam_model_smoke_test
+        run: cmake --build --preset windows-release --parallel 3 --target NamParametricPlugin_VST3 NamParametricPlugin_Standalone static_export_test hyper_a2_engine_test ir_normalization_test nam_model_smoke_test hyper_a2_processor_test
 
       - name: Verify audio, calibration and control smoothing
-        run: ctest --test-dir build/windows-release --output-on-failure --no-tests=error -R '^(static_export|hyper_a2_engine|ir_normalization|favero_pnam)$'
+        run: ctest --test-dir build/windows-release --output-on-failure --no-tests=error -R '^(static_export|hyper_a2_engine|hyper_a2_processor|ir_normalization|favero_pnam)$'
 
       - name: Package artifacts
         shell: pwsh

@@ -17,6 +17,17 @@ constexpr const char* kRuntimeParamIndexStateKey = "index";
 constexpr const char* kRuntimeParamNameStateKey = "name";
 constexpr const char* kRuntimeParamValueStateKey = "value";
 constexpr int kMinimumModelResetBlockSize = 2048;
+// Float audio can legitimately exceed unity between plugins. Allow headroom, but
+// reject exceptional levels before they reach the IR or the host.
+constexpr float kInternalSafetyPeak = 8.0f; // +18.06 dBFS
+constexpr float kFinalSafetyPeak = 2.0f; // +6.02 dBFS
+
+bool IsSafeAudio(const float* samples, int count, float peak) noexcept {
+  for (int i = 0; i < count; ++i) {
+    if (!std::isfinite(samples[i]) || std::abs(samples[i]) > peak) return false;
+  }
+  return true;
+}
 
 juce::String LegalExportName(const juce::String& text) {
   juce::String result;
@@ -216,7 +227,17 @@ void NamParametricPluginAudioProcessor::processBlock(juce::AudioBuffer<float>& b
 
   TryPromoteStagedModel();
   TryPromoteStagedIr();
+  // A fault mutes the complete host block (both channels), then stays muted.
+  // Stop touching potentially contaminated model/IR history until the instance is recreated.
+  if (mSafetyFault.load(std::memory_order_relaxed) != SafetyFault::None) {
+    buffer.clear();
+    return;
+  }
   ApplyPendingRuntimeParameterChanges();
+  const auto trip = [&](SafetyFault fault) noexcept {
+    mSafetyFault.store(fault, std::memory_order_relaxed);
+    buffer.clear();
+  };
 
   float inputGainDb = mInputGainParam != nullptr ? mInputGainParam->load() : 0.0f;
   float outputGainDb = mOutputGainParam != nullptr ? mOutputGainParam->load() : 0.0f;
@@ -251,12 +272,15 @@ void NamParametricPluginAudioProcessor::processBlock(juce::AudioBuffer<float>& b
                       mStereoParam->load() >= 0.5f;
   const int chunkCapacity = static_cast<int>(mInputScratch.size());
 
-  const auto processChannel = [&](float* channel, auto* model, auto* ir) {
+  const auto processChannel = [&](float* channel, auto* model, auto* ir) -> SafetyFault {
   for (int offset = 0; offset < numSamples; offset += chunkCapacity) {
     const int chunkSize = std::min(chunkCapacity, numSamples - offset);
     for (int i = 0; i < chunkSize; ++i) {
       mInputScratch[static_cast<size_t>(i)] = channel[offset + i] * inputGain;
     }
+
+    if (!IsSafeAudio(mInputScratch.data(), chunkSize, kInternalSafetyPeak))
+      return SafetyFault::Input;
 
     if (model != nullptr && model->IsLoaded()) {
       model->Process(mInputScratch.data(), mOutputScratch.data(), chunkSize);
@@ -264,22 +288,32 @@ void NamParametricPluginAudioProcessor::processBlock(juce::AudioBuffer<float>& b
       std::copy_n(mInputScratch.data(), chunkSize, mOutputScratch.data());
     }
 
+    if (!IsSafeAudio(mOutputScratch.data(), chunkSize, kInternalSafetyPeak))
+      return SafetyFault::NeuralOutput;
+
     if (irEnabled && ir != nullptr && ir->IsLoaded()) {
       ir->Process(mOutputScratch.data(), mIrOutputScratch.data(), chunkSize);
+      if (!IsSafeAudio(mIrOutputScratch.data(), chunkSize, kInternalSafetyPeak))
+        return SafetyFault::IrOutput;
       std::swap(mOutputScratch, mIrOutputScratch);
     }
 
     for (int i = 0; i < chunkSize; ++i) {
       channel[offset + i] = mOutputScratch[static_cast<size_t>(i)] * outputGain;
     }
+    if (!IsSafeAudio(channel + offset, chunkSize, kFinalSafetyPeak))
+      return SafetyFault::FinalOutput;
   }
+  return SafetyFault::None;
   };
   auto* state = mActiveProcessingState.get();
-  processChannel(outputLeft, state ? state->model.get() : nullptr,
-                 mActiveIr ? &mActiveIr->left : nullptr);
+  auto fault = processChannel(outputLeft, state ? state->model.get() : nullptr,
+                              mActiveIr ? &mActiveIr->left : nullptr);
+  if (fault != SafetyFault::None) { trip(fault); return; }
   if (stereo) {
-    processChannel(outputRight, state ? state->rightModel.get() : nullptr,
-                   mActiveIr ? &mActiveIr->right : nullptr);
+    fault = processChannel(outputRight, state ? state->rightModel.get() : nullptr,
+                           mActiveIr ? &mActiveIr->right : nullptr);
+    if (fault != SafetyFault::None) { trip(fault); return; }
   } else if (outputRight != nullptr) {
     std::copy_n(outputLeft, numSamples, outputRight);
   }
@@ -716,6 +750,18 @@ juce::String NamParametricPluginAudioProcessor::GetIrPath() const {
 bool NamParametricPluginAudioProcessor::HasIrLoaded() const {
   std::lock_guard<std::mutex> lock(mIrLoadMutex);
   return !mIrClearStaged && (mActiveIr != nullptr || mStagedIr != nullptr);
+}
+
+juce::String NamParametricPluginAudioProcessor::GetOutputSafetyStatus() const {
+  const char* stage = nullptr;
+  switch (mSafetyFault.load(std::memory_order_relaxed)) {
+    case SafetyFault::None: return {};
+    case SafetyFault::Input: stage = "input"; break;
+    case SafetyFault::NeuralOutput: stage = "model output"; break;
+    case SafetyFault::IrOutput: stage = "IR output"; break;
+    case SafetyFault::FinalOutput: stage = "final output"; break;
+  }
+  return juce::String("Safety mute: ") + stage + " (reinsert plugin)";
 }
 
 juce::String NamParametricPluginAudioProcessor::GetStatusText() const {

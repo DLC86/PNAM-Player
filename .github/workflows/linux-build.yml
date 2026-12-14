@@ -50,8 +50,8 @@ jobs:
       - name: Build and verify model regressions
         if: inputs.run_model_tests
         run: |
-          cmake --build build/linux-release --parallel 3 --target nam_model_smoke_test static_export_test hyper_a2_engine_test ir_normalization_test
-          xvfb-run -a ctest --test-dir build/linux-release --output-on-failure --no-tests=error -R '^(favero_pnam|static_export|hyper_a2_engine|ir_normalization)$'
+          cmake --build build/linux-release --parallel 3 --target nam_model_smoke_test static_export_test hyper_a2_engine_test ir_normalization_test hyper_a2_processor_test
+          xvfb-run -a ctest --test-dir build/linux-release --output-on-failure --no-tests=error -R '^(favero_pnam|static_export|hyper_a2_engine|hyper_a2_processor|ir_normalization)$'
       - name: Check runtime libraries and package
         run: |
           set -euo pipefail
