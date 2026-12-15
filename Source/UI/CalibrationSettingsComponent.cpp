@@ -49,11 +49,13 @@ CalibrationSettingsComponent::CalibrationSettingsComponent(
   mOutput.addItemList({"Raw", "Normalized", "Calibrated", "Auto"}, 1);
   mOutput.setColour(juce::ComboBox::backgroundColourId, nam::ui::Colours::background);
   for (auto* child : std::initializer_list<juce::Component*>{
-      &mTitle, &mInputLabel, &mOutputLabel, &mHelp, &mEnabled, &mInput, &mOutput})
+      &mTitle, &mInputLabel, &mOutputLabel, &mHelp, &mEnabled, &mInput, &mOutput, &mDcBlocker})
     addAndMakeVisible(child);
   using IDs = NamParametricPluginAudioProcessor::ParamIDs;
   mEnabledAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
       state, IDs::calibrateInput, mEnabled);
+  mDcBlockerAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+      state, IDs::dcBlocker, mDcBlocker);
   auto* parameter = state.getParameter(IDs::inputCalibration);
   jassert(parameter != nullptr);
   if (parameter != nullptr) {
@@ -76,7 +78,7 @@ CalibrationSettingsComponent::CalibrationSettingsComponent(
   }
   mOutputAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
       state, IDs::outputMode, mOutput);
-  setSize(440, 250);
+  setSize(440, 278);
 }
 
 void CalibrationSettingsComponent::DisplayInputCalibration(float value) {
@@ -97,6 +99,7 @@ void CalibrationSettingsComponent::resized() {
   auto output = bounds.removeFromTop(32);
   mOutputLabel.setBounds(output.removeFromLeft(125));
   mOutput.setBounds(output.reduced(0, 3));
+  mDcBlocker.setBounds(bounds.removeFromTop(28));
   bounds.removeFromTop(8);
   mHelp.setBounds(bounds);
 }
