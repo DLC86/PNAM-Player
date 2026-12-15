@@ -7,7 +7,7 @@ Experimental shared A2 inference backend with planar histories and time-lane SIM
 - Constant-input prewarm and mirrored circular histories.
 - Set NAM_DISABLE_A2_PLANAR=1 before launching the host to compare against the previous backend.
 
-Core: 131af685cccc18d0c540a01b7c780bb809bc3791. The implementation adapts MIT-licensed techniques from TONE3000 nam-a2-engine.
+Core: e1378ef45458aba1f1df73357fee8df2be9e198f. The implementation adapts MIT-licensed techniques from TONE3000 nam-a2-engine.
 
 This is an unpublished validation draft. No performance gain is asserted before same-model benchmarks and CI parity tests are complete.
 
@@ -19,3 +19,5 @@ This is an unpublished validation draft. No performance gain is asserted before 
 - NAM_A2_PLANAR_ISA=neon, a72 or a76 selects a diagnostic schedule on AArch64.
 
 Physical-board performance and callback latency are not yet established. These drafts are for validation, not a claim of a measured speedup.
+
+- Incremental planar history mirroring: copy only modified real samples, eliminating redundant full-mirror copies (especially small callbacks with large preallocated buffers).
