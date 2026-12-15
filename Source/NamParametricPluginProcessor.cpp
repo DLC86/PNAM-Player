@@ -163,6 +163,7 @@ NamParametricPluginAudioProcessor::NamParametricPluginAudioProcessor()
   mInputCalibrationParam = mValueTree.getRawParameterValue(ParamIDs::inputCalibration);
   mOutputModeParam = mValueTree.getRawParameterValue(ParamIDs::outputMode);
   mStereoParam = mValueTree.getRawParameterValue(ParamIDs::stereo);
+  mDcBlockerParam = mValueTree.getRawParameterValue(ParamIDs::dcBlocker);
   startTimerHz(30);
 }
 
@@ -179,6 +180,8 @@ void NamParametricPluginAudioProcessor::prepareToPlay(const double sampleRate,
   mInputScratch.assign(static_cast<size_t>(preparedBlockSize), 0.0f);
   mOutputScratch.assign(static_cast<size_t>(preparedBlockSize), 0.0f);
   mIrOutputScratch.assign(static_cast<size_t>(preparedBlockSize), 0.0f);
+  mDcPole = std::exp(-2.0 * juce::MathConstants<double>::pi * 5.0 / std::max(1.0, sampleRate));
+  mDcLeft = mDcRight = {};
 
   {
     std::lock_guard<std::mutex> lock(mLoadMutex);
@@ -268,8 +271,17 @@ void NamParametricPluginAudioProcessor::processBlock(juce::AudioBuffer<float>& b
   const bool stereo = outputRight != nullptr && getTotalNumInputChannels() == 2 &&
                       mStereoParam->load() >= 0.5f;
   const int chunkCapacity = static_cast<int>(mInputScratch.size());
+  const bool dcBlockerEnabled = mDcBlockerParam->load() >= 0.5f;
+  const double dcGain = (1.0 + mDcPole) * 0.5;
+  if (!stereo)
+    mDcRight = {};
 
-  const auto processChannel = [&](float* channel, auto* model, auto* ir) -> SafetyFault {
+  const auto processChannel = [&](float* channel, auto* model, auto* ir, DcHistory& dc) -> SafetyFault {
+  const bool filterDc = dcBlockerEnabled &&
+                        ((model != nullptr && model->IsLoaded()) ||
+                         (irEnabled && ir != nullptr && ir->IsLoaded()));
+  if (!filterDc)
+    dc = {};
   for (int offset = 0; offset < numSamples; offset += chunkCapacity) {
     const int chunkSize = std::min(chunkCapacity, numSamples - offset);
     for (int i = 0; i < chunkSize; ++i) {
@@ -296,7 +308,13 @@ void NamParametricPluginAudioProcessor::processBlock(juce::AudioBuffer<float>& b
     }
 
     for (int i = 0; i < chunkSize; ++i) {
-      channel[offset + i] = mOutputScratch[static_cast<size_t>(i)] * outputGain;
+      double value = mOutputScratch[static_cast<size_t>(i)];
+      if (filterDc) {
+        const double filtered = dcGain * (value - dc.input) + mDcPole * dc.output;
+        dc = {value, filtered};
+        value = filtered;
+      }
+      channel[offset + i] = static_cast<float>(value * outputGain);
     }
     if (!IsSafeAudio(channel + offset, chunkSize, kFinalSafetyPeak))
       return SafetyFault::FinalOutput;
@@ -305,11 +323,11 @@ void NamParametricPluginAudioProcessor::processBlock(juce::AudioBuffer<float>& b
   };
   auto* state = mActiveProcessingState.get();
   auto fault = processChannel(outputLeft, state ? state->model.get() : nullptr,
-                              mActiveIr ? &mActiveIr->left : nullptr);
+                              mActiveIr ? &mActiveIr->left : nullptr, mDcLeft);
   if (fault != SafetyFault::None) { trip(fault); return; }
   if (stereo) {
     fault = processChannel(outputRight, state ? state->rightModel.get() : nullptr,
-                           mActiveIr ? &mActiveIr->right : nullptr);
+                           mActiveIr ? &mActiveIr->right : nullptr, mDcRight);
     if (fault != SafetyFault::None) { trip(fault); return; }
   } else if (outputRight != nullptr) {
     std::copy_n(outputLeft, numSamples, outputRight);
@@ -344,6 +362,8 @@ NamParametricPluginAudioProcessor::CreateParameterLayout() {
       juce::StringArray{"Raw", "Normalized", "Calibrated", "Auto"}, 3));
   params.push_back(std::make_unique<juce::AudioParameterBool>(
       juce::ParameterID(ParamIDs::stereo, 2), "Stereo", false));
+  params.push_back(std::make_unique<juce::AudioParameterBool>(
+      juce::ParameterID(ParamIDs::dcBlocker, 3), "DC Blocker", true));
   return {params.begin(), params.end()};
 }
 
@@ -990,6 +1010,12 @@ void NamParametricPluginAudioProcessor::setStateInformation(const void* data,
     stereoState.setProperty("id", ParamIDs::stereo, nullptr);
     stereoState.setProperty("value", 0.0f, nullptr);
     tree.addChild(stereoState, -1, nullptr);
+  }
+  if (!tree.getChildWithProperty("id", ParamIDs::dcBlocker).isValid()) {
+    juce::ValueTree dcState("PARAM");
+    dcState.setProperty("id", ParamIDs::dcBlocker, nullptr);
+    dcState.setProperty("value", 1.0f, nullptr);
+    tree.addChild(dcState, -1, nullptr);
   }
   mValueTree.replaceState(tree);
   {
