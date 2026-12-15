@@ -147,7 +147,7 @@ int main(int argc, const char* const* argv) {
       calibratedStream << calibratedModel;
     }
     NamParametricPluginAudioProcessor calibrated;
-    CalibrationSettingsComponent settings(calibrated.mValueTree);
+    CalibrationSettingsComponent settings(calibrated);
     Check(calibrated.mValueTree.getRawParameterValue("inputCalibration")->load() == 12.0f,
           "Input calibration default must match standard NAM (+12 dBu)");
     calibrated.prepareToPlay(48000.0, 257);
