@@ -1,6 +1,7 @@
 #include "DSP/NamModelEngine.h"
 
 #include <algorithm>
+#include "DSP/RealtimeBenchmark.h"
 #include <cctype>
 #include <cmath>
 #include <cstring>
@@ -491,13 +492,19 @@ void NamModelEngine::ProcessModel(float* input, float* output, int numSamples) {
     // or runs a second network while the controls move.
     auto* in = input + offset;
     auto* out = output + offset;
-    mModel->process(&in, &out, count);
+    if(mDiagnosticModelNs){
+      using B=namparametric::diagnostics::RealtimeBenchmark;
+      const auto t=B::Clock::now();mModel->process(&in,&out,count);
+      *mDiagnosticModelNs+=B::Ns(t,B::Clock::now());
+    } else mModel->process(&in,&out,count);
     mUpdateCooldownRemaining = std::max(0, mUpdateCooldownRemaining - count);
     offset += count;
   }
 }
 
-void NamModelEngine::Process(float* input, float* output, int numSamples) {
+void NamModelEngine::Process(float* input, float* output, int numSamples,uint64_t* modelNs) {
+  struct ResetPointer {uint64_t*& p;~ResetPointer(){p=nullptr;}};
+  mDiagnosticModelNs=modelNs;ResetPointer reset{mDiagnosticModelNs};
   if (numSamples <= 0) {
     return;
   }

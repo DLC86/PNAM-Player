@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
@@ -48,7 +49,7 @@ class NamModelEngine {
   [[nodiscard]] double GetOutputCalibrationGainDb(double interfaceLevel, OutputMode mode) const;
 
   void Reset(double sampleRate, int maxBlockSize);
-  void Process(float* input, float* output, int numSamples);
+  void Process(float* input, float* output, int numSamples, uint64_t* modelNs=nullptr);
 
   [[nodiscard]] bool IsLoaded() const { return mModel != nullptr; }
   [[nodiscard]] double GetExpectedSampleRate() const;
@@ -66,6 +67,7 @@ class NamModelEngine {
   double mGainTarget=1, mGainCurrent=1, mGainAlpha=1;
   void ApplyOutputGain(float* output,int samples) noexcept;
   std::unique_ptr<nam::DSP> mModel;
+  uint64_t* mDiagnosticModelNs=nullptr;
   // Only one NAM DSP network. No standby DSP, crossfade or output-step predictor.
   std::vector<float> mRenderedValues;
   int mUpdateIntervalSamples = 1, mUpdateCooldownRemaining = 0;

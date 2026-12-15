@@ -2,14 +2,22 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
-class CalibrationSettingsComponent final : public juce::Component {
+class NamParametricPluginAudioProcessor;
+class CalibrationSettingsComponent final : public juce::Component, private juce::Timer {
  public:
-  explicit CalibrationSettingsComponent(juce::AudioProcessorValueTreeState& state);
+  explicit CalibrationSettingsComponent(NamParametricPluginAudioProcessor& processor);
   void paint(juce::Graphics&) override;
   void resized() override;
 
  private:
   void DisplayInputCalibration(float value);
+  void timerCallback() override;
+  NamParametricPluginAudioProcessor& mProcessor;
+  juce::ComboBox mBackend;
+  juce::TextButton mRecord{"Start"},mStop{"Stop"},mCopy{"Copy report"};
+  juce::Label mBenchmarkStatus;
+  juce::TextEditor mBenchmarkText;
+  bool mReportShown=false;
   juce::Label mTitle, mInputLabel, mOutputLabel, mHelp;
   juce::ToggleButton mEnabled{"Calibrate input"};
   juce::ToggleButton mDcBlocker{"Remove DC offset (5 Hz)"};

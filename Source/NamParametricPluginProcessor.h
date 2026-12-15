@@ -15,6 +15,7 @@
 
 #include "DSP/IrEngine.h"
 #include "DSP/NamModelEngine.h"
+#include "DSP/RealtimeBenchmark.h"
 
 class NamParametricPluginAudioProcessor final : public juce::AudioProcessor, private juce::Timer {
  public:
@@ -99,6 +100,12 @@ class NamParametricPluginAudioProcessor final : public juce::AudioProcessor, pri
   juce::String GetIrPath() const;
   bool HasIrLoaded() const;
 
+  using Benchmark=namparametric::diagnostics::RealtimeBenchmark;
+  Benchmark& GetBenchmark() noexcept { return mBenchmark; }
+  bool StartBenchmark();
+  void SetBenchmarkBackend(bool planar);
+  bool GetBenchmarkBackend() const noexcept { return mRequestedPlanar.load(); }
+  juce::String BenchmarkReport() const;
   juce::AudioProcessorValueTreeState mValueTree;
 
  private:
@@ -132,6 +139,7 @@ class NamParametricPluginAudioProcessor final : public juce::AudioProcessor, pri
     double outputReferenceLevel = 12.0;
     bool outputReferenceInitialized = false;
     int lastOutputMode = -1;
+    bool planar = true;
   };
 
   struct RestoredRuntimeParameterValue {
@@ -157,6 +165,7 @@ class NamParametricPluginAudioProcessor final : public juce::AudioProcessor, pri
     uint64_t requestId = 0;
     namparametric::dsp::ModelSize size = namparametric::dsp::ModelSize::Full;
     bool preserveRuntimeParameters = false;
+    bool planar = true;
   };
 
   struct IrLoadRequest {
@@ -203,6 +212,10 @@ class NamParametricPluginAudioProcessor final : public juce::AudioProcessor, pri
   void TryPromoteStagedIr();
   void timerCallback() override;
 
+  Benchmark mBenchmark;
+  std::atomic<bool> mRequestedPlanar{true};
+  bool mBenchmarkPlanar=true; // message thread only
+  juce::String mBenchmarkDescription;
   mutable std::mutex mLoadMutex;
   std::optional<std::future<AsyncLoadResult>> mLoadFuture;
   std::optional<LoadRequest> mQueuedLoadRequest;

@@ -8,7 +8,8 @@
 #include <cstdlib>
 
 CalibrationSettingsComponent::CalibrationSettingsComponent(
-    juce::AudioProcessorValueTreeState& state) {
+    NamParametricPluginAudioProcessor& processor):mProcessor(processor) {
+  auto& state=processor.mValueTree;
   mTitle.setText("Settings", juce::dontSendNotification);
   mTitle.setFont(juce::Font(juce::FontOptions(18.0f, juce::Font::bold)));
   mInputLabel.setText("Input calibration", juce::dontSendNotification);
@@ -78,7 +79,18 @@ CalibrationSettingsComponent::CalibrationSettingsComponent(
   }
   mOutputAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
       state, IDs::outputMode, mOutput);
-  setSize(440, 278);
+  mBackend.addItem("Planar A2 (optimized)",1);mBackend.addItem("Legacy A2 (0.5.9)",2);
+  mBackend.setSelectedId(mProcessor.GetBenchmarkBackend()?1:2,juce::dontSendNotification);
+  mBackend.onChange=[this]{mProcessor.SetBenchmarkBackend(mBackend.getSelectedId()==1);};
+  mRecord.onClick=[this]{
+    if(mProcessor.StartBenchmark()){mReportShown=false;mBenchmarkText.clear();}
+    else mBenchmarkStatus.setText("Load a model and wait for reload to finish.",juce::dontSendNotification);
+  };
+  mStop.onClick=[this]{mProcessor.GetBenchmark().Stop();};
+  mCopy.onClick=[this]{juce::SystemClipboard::copyTextToClipboard(mBenchmarkText.getText());};
+  mBenchmarkText.setMultiLine(true);mBenchmarkText.setReadOnly(true);mBenchmarkText.setScrollbarsShown(true);
+  for(auto* c:std::initializer_list<juce::Component*>{&mBackend,&mRecord,&mStop,&mCopy,&mBenchmarkStatus,&mBenchmarkText})addAndMakeVisible(c);
+  setSize(560,520);startTimerHz(3);timerCallback();
 }
 
 void CalibrationSettingsComponent::DisplayInputCalibration(float value) {
@@ -101,5 +113,24 @@ void CalibrationSettingsComponent::resized() {
   mOutput.setBounds(output.reduced(0, 3));
   mDcBlocker.setBounds(bounds.removeFromTop(28));
   bounds.removeFromTop(8);
-  mHelp.setBounds(bounds);
+  mHelp.setBounds(bounds.removeFromTop(82));
+  mBackend.setBounds(bounds.removeFromTop(30));
+  auto buttons=bounds.removeFromTop(34);
+  mRecord.setBounds(buttons.removeFromLeft(100).reduced(2));
+  mStop.setBounds(buttons.removeFromLeft(100).reduced(2));
+  mCopy.setBounds(buttons.removeFromLeft(130).reduced(2));
+  mBenchmarkStatus.setBounds(bounds.removeFromTop(26));
+  mBenchmarkText.setBounds(bounds);
+}
+
+void CalibrationSettingsComponent::timerCallback(){
+  using B=NamParametricPluginAudioProcessor::Benchmark;
+  auto& b=mProcessor.GetBenchmark();auto state=b.GetState();
+  const bool active=state==B::Requested||state==B::Recording||state==B::StopRequested;
+  mBackend.setEnabled(!active);mRecord.setEnabled(!active);mStop.setEnabled(active);
+  mBackend.setSelectedId(mProcessor.GetBenchmarkBackend()?1:2,juce::dontSendNotification);
+  if(state==B::Finished&&!mReportShown){mBenchmarkText.setText(mProcessor.BenchmarkReport());mReportShown=true;}
+  mCopy.setEnabled(state==B::Finished);
+  mBenchmarkStatus.setText(active?"Recording / stopping: "+juce::String(int(b.Count()))+" callbacks":
+      state==B::Finished?"Recording finished":"Select backend, wait for model reload, then Start.",juce::dontSendNotification);
 }

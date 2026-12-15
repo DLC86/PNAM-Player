@@ -311,7 +311,7 @@ NamParametricPluginAudioProcessorEditor::NamParametricPluginAudioProcessorEditor
   addChildComponent(mUpdateLed); // Hidden until a newer published version exists.
   mSettingsButton.onClick = [this]() {
     juce::CallOutBox::launchAsynchronously(
-        std::make_unique<CalibrationSettingsComponent>(mProcessor.mValueTree),
+        std::make_unique<CalibrationSettingsComponent>(mProcessor),
         mSettingsButton.getBounds(), this);
   };
   addChildComponent(mAboutOverlay);

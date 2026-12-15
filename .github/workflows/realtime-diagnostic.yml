@@ -1,0 +1,36 @@
+name: PNAM Player realtime diagnostic
+on:
+  push:
+    branches: [diagnostics/realtime-benchmark]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - shell: bash
+        run: git config --global url.https://github.com/eigenteam/eigen-git-mirror.git.insteadOf https://gitlab.com/libeigen/eigen
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - run: choco install ninja -y
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          vsversion: '2022'
+          toolset: '14.44'
+      - run: cmake --preset windows-release -DNAM_PARAMETRIC_BUILD_TESTS=ON
+      - run: cmake --build --preset windows-release --parallel 3 --target NamParametricPlugin_VST3 NamParametricPlugin_Standalone hyper_a2_processor_test nam_model_smoke_test
+      - run: ctest --test-dir build/windows-release --output-on-failure --no-tests=error -R '^(hyper_a2_processor|favero_pnam)$'
+      - name: Package separate diagnostic binaries
+        shell: pwsh
+        run: |
+          $dir="build/windows-release/NamParametricPlugin_artefacts/Release"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path "$dir/Standalone/PNAM Player.exe","$dir/Standalone/THIRD-PARTY-NOTICES.md","$dir/Standalone/CREDITS.md" -DestinationPath "dist/PNAM-Player-0.6.0-DIAGNOSTIC-Windows-Standalone.zip"
+          Compress-Archive -Path "$dir/VST3/PNAM Player.vst3" -DestinationPath "dist/PNAM-Player-0.6.0-DIAGNOSTIC-Windows-VST3.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pnam-realtime-diagnostic-windows
+          path: dist/*.zip
+          if-no-files-found: error

@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "NamParametricPluginEditor.h"
+#include "wavenet/a2_planar.h"
 
 namespace {
 constexpr const char* kModelPathStateKey = "modelPath";
@@ -171,6 +172,7 @@ NamParametricPluginAudioProcessor::~NamParametricPluginAudioProcessor() { stopTi
 
 void NamParametricPluginAudioProcessor::prepareToPlay(const double sampleRate,
                                                       const int samplesPerBlock) {
+  mBenchmark.FinishOnAudio();
   const int preparedBlockSize = std::max(1, samplesPerBlock);
   mHostProcessingConfig->generation.fetch_add(1, std::memory_order_acq_rel);
   mHostProcessingConfig->sampleRate.store(sampleRate, std::memory_order_relaxed);
@@ -206,7 +208,7 @@ void NamParametricPluginAudioProcessor::prepareToPlay(const double sampleRate,
   }
 }
 
-void NamParametricPluginAudioProcessor::releaseResources() {}
+void NamParametricPluginAudioProcessor::releaseResources() { mBenchmark.FinishOnAudio(); }
 
 bool NamParametricPluginAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
   const auto input = layouts.getMainInputChannelSet();
@@ -224,6 +226,7 @@ void NamParametricPluginAudioProcessor::processBlock(juce::AudioBuffer<float>& b
   }
 
   const int numSamples = buffer.getNumSamples();
+  Benchmark::Scope benchmark(mBenchmark,numSamples,mHostProcessingConfig->sampleRate.load(std::memory_order_relaxed));
 
   TryPromoteStagedModel();
   TryPromoteStagedIr();
@@ -292,7 +295,11 @@ void NamParametricPluginAudioProcessor::processBlock(juce::AudioBuffer<float>& b
       return SafetyFault::Input;
 
     if (model != nullptr && model->IsLoaded()) {
-      model->Process(mInputScratch.data(), mOutputScratch.data(), chunkSize);
+      if(benchmark.enabled) {
+        const auto started=Benchmark::Clock::now();
+        model->Process(mInputScratch.data(),mOutputScratch.data(),chunkSize,&benchmark.sample.model);
+        benchmark.sample.engine+=Benchmark::Ns(started,Benchmark::Clock::now());
+      } else model->Process(mInputScratch.data(),mOutputScratch.data(),chunkSize);
     } else {
       std::copy_n(mInputScratch.data(), chunkSize, mOutputScratch.data());
     }
@@ -374,6 +381,7 @@ void NamParametricPluginAudioProcessor::TryPromoteStagedModel() {
   }
 
   if (mClearModelStaged) {
+    mBenchmark.FinishOnAudio();
     mRetiredProcessingState = std::move(mActiveProcessingState);
     mClearModelStaged = false;
     return;
@@ -382,6 +390,7 @@ void NamParametricPluginAudioProcessor::TryPromoteStagedModel() {
     return;
   }
 
+  mBenchmark.FinishOnAudio();
   mRetiredProcessingState = std::move(mActiveProcessingState);
   mActiveProcessingState = std::move(mStagedProcessingState);
 }
@@ -425,7 +434,7 @@ void NamParametricPluginAudioProcessor::StartModelLoad(
   mRequestedModelPath = modelFile.getFullPathName();
   mRequestedRestoredValues = restoredValues;
   LoadRequest request{modelFile, std::move(restoredValues), ++mLatestLoadRequestId, mModelSize,
-                      preserveRuntimeParameters};
+                      preserveRuntimeParameters,mRequestedPlanar.load()};
   if (mLoadFuture.has_value()) {
     mQueuedLoadRequest = std::move(request);
     mStatusText = "Queued model: " + modelFile.getFileName();
@@ -444,6 +453,8 @@ void NamParametricPluginAudioProcessor::BeginModelLoadLocked(LoadRequest request
   mStatusText = "Loading model: " + fileName;
   mLoadFuture.emplace(std::async(std::launch::async, [modelPath, fullPath, hostConfig,
                                                       loadRequest = std::move(request)]() mutable {
+    using namespace nam::wavenet::a2_planar;
+    ScopedConstructionMode mode(loadRequest.planar?ConstructionMode::Planar:ConstructionMode::Legacy);
     AsyncLoadResult result;
     result.requestId = loadRequest.requestId;
     result.preserveRuntimeParameters = loadRequest.preserveRuntimeParameters;
@@ -477,6 +488,7 @@ void NamParametricPluginAudioProcessor::BeginModelLoadLocked(LoadRequest request
     }
 
     auto processingState = std::make_unique<ProcessingState>();
+    processingState->planar=loadRequest.planar;
     processingState->pendingValues = model->GetParameterValues();
     processingState->mailbox =
         std::make_shared<RuntimeParameterMailbox>(processingState->pendingValues);
@@ -516,6 +528,7 @@ void NamParametricPluginAudioProcessor::CollectCompletedModelLoad() {
       mModelSize = previous != nullptr ? previous->model->GetModelSize()
                                        : namparametric::dsp::ModelSize::Full;
       mRequestedModelPath = mModelPath;
+      if(previous)mRequestedPlanar.store(previous->planar);
     } else {
       if (result.preserveRuntimeParameters && result.loadedPath == mModelPath &&
           mRuntimeParameterMailbox != nullptr) {
@@ -1079,4 +1092,55 @@ void NamParametricPluginAudioProcessor::timerCallback() {
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() {
   return new NamParametricPluginAudioProcessor();
+}
+
+bool NamParametricPluginAudioProcessor::StartBenchmark() {
+  std::lock_guard<std::mutex> lock(mLoadMutex);
+  if(!mActiveProcessingState||mStagedProcessingState||mLoadFuture||mQueuedLoadRequest||mClearModelStaged)return false;
+  const auto state=mBenchmark.GetState();
+  if(state!=Benchmark::Idle&&state!=Benchmark::Finished)return false;
+  mBenchmarkPlanar=mActiveProcessingState->planar;
+  mBenchmarkDescription=juce::File(mModelPath).getFileName()+" | "+
+    (mModelSize==namparametric::dsp::ModelSize::Full?"Full":"Lite")+" | "+
+    juce::String(mHostProcessingConfig->sampleRate.load(),0)+" Hz | "+
+    (mStereoParam->load()>=.5f?"Stereo":"Mono")+" | IR "+
+    (mIrEnabledParam->load()>=.5f?"enabled":"disabled");
+  return mBenchmark.Start();
+}
+void NamParametricPluginAudioProcessor::SetBenchmarkBackend(bool planar) {
+  const auto state=mBenchmark.GetState();
+  if(state!=Benchmark::Idle&&state!=Benchmark::Finished)return;
+  juce::String path;std::vector<RestoredRuntimeParameterValue> restored;bool preserve=false;
+  {
+    std::lock_guard<std::mutex> lock(mLoadMutex);
+    if(mRequestedPlanar.load()==planar)return;
+    mRequestedPlanar.store(planar);
+    path=mRequestedModelPath.isEmpty()?mModelPath:mRequestedModelPath;
+    restored=mRequestedRestoredValues;preserve=path==mModelPath;
+  }
+  if(path.isNotEmpty())StartModelLoad(juce::File(path),std::move(restored),preserve);
+}
+juce::String NamParametricPluginAudioProcessor::BenchmarkReport() const {
+  auto rows=mBenchmark.Snapshot();
+  if(rows.empty())return "No completed recording.";
+  std::vector<uint64_t> callback,model,engine;
+  unsigned missed=0;int minFrames=rows.front().frames,maxFrames=minFrames;
+  for(const auto& row:rows){
+    callback.push_back(row.callback);model.push_back(row.model);engine.push_back(row.engine);
+    if(row.deadline&&row.callback>row.deadline)++missed;
+    minFrames=std::min(minFrames,row.frames);maxFrames=std::max(maxFrames,row.frames);
+  }
+  auto line=[](const char* title,const Benchmark::Stats& s){
+    return juce::String(title)+": "+juce::String(s.mean,2)+" / "+juce::String(s.p99,2)+" / "+
+      juce::String(s.p999,2)+" / "+juce::String(s.p9999,2)+" / "+juce::String(s.max,2)+" us\n";
+  };
+  return juce::String(mBenchmarkPlanar?"Planar requested":"Legacy interleaved requested")+"\n"+mBenchmarkDescription+
+    "\nCallbacks: "+juce::String(int(rows.size()))+" | frames: "+juce::String(minFrames)+"-"+juce::String(maxFrames)+
+    "\nCallback deadline exceeded: "+juce::String(int(missed))+
+    "\nMean / P99 / P99.9 / P99.99 / Max\n"+
+    line("Callback",Benchmark::Summarize(std::move(callback)))+
+    line("Neural DSP",Benchmark::Summarize(std::move(model)))+
+    line("Model engine",Benchmark::Summarize(std::move(engine)))+
+    (rows.size()<10000?"P99.99 is poorly resolved below 10,000 blocks.\n":"")+
+    "Callback budget misses are not driver xrun counts. Non-A2 models may ignore backend selection.";
 }
