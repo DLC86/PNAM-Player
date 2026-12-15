@@ -33,6 +33,7 @@ void WaitForSize(NamParametricPluginAudioProcessor& processor, ModelSize size) {
 
 void RenderAndCompare(NamParametricPluginAudioProcessor& processor, const std::vector<float>& input,
                       const std::vector<float>& expected) {
+  processor.mValueTree.getParameter("dcBlocker")->setValueNotifyingHost(0.0f);
   double maximum = 0;
   for (size_t offset = 0; offset < input.size(); offset += 257) {
     const int count = static_cast<int>(std::min<size_t>(257, input.size() - offset));

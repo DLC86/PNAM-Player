@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <juce_audio_devices/juce_audio_devices.h>
 
+#include "DSP/ControlValueText.h"
 #include "NamParametricPluginProcessor.h"
 #include "UI/ModelBarComponent.h"
 #include "get_dsp.h"
@@ -253,6 +254,36 @@ void WaitForStaticModel(Processor& processor) {
   }
 }
 
+void TestDcBlocker(const std::filesystem::path& directory) {
+  const auto path = directory / "dc-offset-linear.nam";
+  Write(path, Json{
+      {"version", "0.5.4"}, {"architecture", "Linear"}, {"sample_rate", 48000},
+      {"config", {{"receptive_field", 1}, {"bias", true}}}, {"weights", {0.0, 0.125}}});
+  Processor processor;
+  processor.prepareToPlay(48000.0, 256);
+  processor.LoadModelAsync(juce::File(juce::String(path.string())));
+  WaitForStaticModel(processor);
+  auto* parameter = processor.mValueTree.getParameter(Processor::ParamIDs::dcBlocker);
+  Check(parameter != nullptr && parameter->getValue() == 1.0f, "DC blocker must default on");
+  juce::AudioBuffer<float> block(2, 256);
+  juce::MidiBuffer midi;
+  for (int i = 0; i < 188; ++i) {
+    block.clear();
+    processor.processBlock(block, midi);
+  }
+  Check(block.getMagnitude(0, 256) < 1e-6f, "Model DC was not removed");
+  parameter->setValueNotifyingHost(0.0f);
+  block.clear();
+  processor.processBlock(block, midi);
+  Check(std::abs(block.getSample(0, 255) - 0.125f) < 1e-6f, "Disabling the DC blocker did not restore raw output");
+  juce::MemoryBlock state;
+  processor.getStateInformation(state);
+  Processor restored;
+  restored.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+  Check(restored.mValueTree.getParameter(Processor::ParamIDs::dcBlocker)->getValue() == 0.0f,
+        "DC blocker setting was not restored");
+}
+
 std::vector<float> RenderStaticProcessor(Processor& processor) {
   constexpr int blockSize = 257;
   constexpr int length = 8224;
@@ -400,6 +431,23 @@ void TestStaticOutputModeStability(const std::filesystem::path& directory) {
   }
 }
 
+void TestControlValueFormatting() {
+  using namparametric::dsp::FormatControlValue;
+  Check(FormatControlValue(6.5f) == "6.5", "Control value formatting changed");
+  Check(FormatControlValue(0.1f) == "0.1", "Float32 decimal is not compact");
+  Check(FormatControlValue(1000.0f) == "1000", "Fixed notation should win");
+  Check(FormatControlValue(-0.0f) == "-0", "Signed zero was lost");
+  for (float value : {0.1f, -6.5f, 0.00012345678f, std::nextafter(1.0f, 2.0f),
+                      std::numeric_limits<float>::denorm_min(),
+                      std::numeric_limits<float>::max()}) {
+    std::istringstream stream(FormatControlValue(value));
+    stream.imbue(std::locale::classic());
+    double parsed = 0.0;
+    Check((stream >> parsed) && stream.eof() && static_cast<float>(parsed) == value,
+          "Export control text did not round-trip to float32");
+  }
+}
+
 void TestSnapshotAndFiles(const std::filesystem::path& directory) {
   Processor processor;
   Check(!processor.CanExportStaticModel() && !processor.CreateStaticExportSnapshot(),
@@ -523,7 +571,9 @@ int main(int argc, const char* const* argv) {
     std::filesystem::create_directories(directory);
     TestBaking(directory);
     TestStaticOutputModeStability(directory);
+    TestControlValueFormatting();
     TestSnapshotAndFiles(directory);
+    TestDcBlocker(directory);
     TestControlTransitions(directory, MakeHyper(3, false), MakeA2(false));
     std::cout << "All static NAM export tests passed\n";
   } catch (const std::exception& error) {

@@ -26,6 +26,7 @@ class NamParametricPluginAudioProcessor final : public juce::AudioProcessor, pri
     static constexpr const char* inputCalibration = "inputCalibration";
     static constexpr const char* outputMode = "outputMode";
     static constexpr const char* stereo = "stereo";
+    static constexpr const char* dcBlocker = "dcBlocker";
   };
 
   struct RuntimeParameterInfo {
@@ -231,6 +232,13 @@ class NamParametricPluginAudioProcessor final : public juce::AudioProcessor, pri
   std::vector<float> mOutputScratch;
   std::vector<float> mIrOutputScratch;
 
+  struct DcHistory {
+    double input = 0.0;
+    double output = 0.0;
+  };
+  DcHistory mDcLeft, mDcRight;
+  double mDcPole = 0.0;
+
   mutable std::mutex mIrLoadMutex;
   std::optional<std::future<IrAsyncLoadResult>> mIrLoadFuture;
   std::optional<IrLoadRequest> mQueuedIrLoadRequest;
@@ -251,6 +259,7 @@ class NamParametricPluginAudioProcessor final : public juce::AudioProcessor, pri
   std::atomic<float>* mInputCalibrationParam = nullptr;
   std::atomic<float>* mOutputModeParam = nullptr;
   std::atomic<float>* mStereoParam = nullptr;
+  std::atomic<float>* mDcBlockerParam = nullptr;
 
   JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(NamParametricPluginAudioProcessor)
 };
