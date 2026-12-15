@@ -6,7 +6,7 @@ if(CMAKE_HOST_APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Darwin")
   set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "macOS architectures" FORCE)
 endif()
 
-project(NamParametricPlugin VERSION 0.5.9)
+project(NamParametricPlugin VERSION 0.6.0)
 
 include(CTest)
 

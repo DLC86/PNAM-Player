@@ -48,3 +48,6 @@ separate trademark or logo license.
 For the released implementation, use the version tag or
 [main](https://github.com/DLC86/NamParametricPlugin/tree/main)
 and initialize its pinned submodules.
+
+
+- **[TONE3000](https://github.com/tone-3000/nam-a2-engine)** — planar time-lane A2 kernel and explicit register tiling (MIT); see distributed third-party notices.

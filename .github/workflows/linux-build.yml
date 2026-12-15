@@ -39,6 +39,13 @@ jobs:
             libfreetype6-dev libfontconfig1-dev libx11-dev libxcomposite-dev \
             libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev \
             libgl1-mesa-dev libcurl4-openssl-dev xvfb xauth
+      - name: Verify planar kernel parity when present
+        if: inputs.run_model_tests
+        run: |
+          if test -f external/nam_core_parametric/tools/test/test_a2_planar.cpp; then
+            c++ -std=c++17 -O3 external/nam_core_parametric/tools/test/test_a2_planar.cpp -o "${RUNNER_TEMP}/planar"
+            "${RUNNER_TEMP}/planar"
+          fi
       - name: Configure
         run: >-
           cmake -S . -B build/linux-release -G Ninja -DCMAKE_BUILD_TYPE=Release
