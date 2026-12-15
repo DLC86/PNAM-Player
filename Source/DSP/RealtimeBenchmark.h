@@ -16,6 +16,7 @@ public:
   struct Sample { uint64_t callback=0,model=0,engine=0,deadline=0; int frames=0; };
   static constexpr size_t capacity=262144;
   static_assert(std::atomic<unsigned>::is_always_lock_free);
+  static_assert(std::atomic<State>::is_always_lock_free);
   RealtimeBenchmark():samples(capacity){}
   bool Start() noexcept {
     auto s=state.load();
@@ -26,12 +27,12 @@ public:
   void Stop() noexcept {
     auto s=state.load();
     while(s==Recording||s==Requested) {
-      if(state.compare_exchange_weak(s,StopRequested))return;
+      if(state.compare_exchange_weak(s,s==Requested?Finished:StopRequested))return;
     }
   }
   void FinishOnAudio() noexcept {
     auto s=state.load();
-    while(s==Recording||s==StopRequested) {
+    while(s==Recording||s==StopRequested||s==Requested) {
       if(state.compare_exchange_weak(s,Finished))return;
     }
   }
