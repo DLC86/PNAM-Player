@@ -12,9 +12,10 @@ class CalibrationSettingsComponent final : public juce::Component {
   void DisplayInputCalibration(float value);
   juce::Label mTitle, mInputLabel, mOutputLabel, mHelp;
   juce::ToggleButton mEnabled{"Calibrate input"};
+  juce::ToggleButton mDcBlocker{"Remove DC offset (5 Hz)"};
   juce::Label mInput;
   juce::ComboBox mOutput;
-  std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> mEnabledAttachment;
+  std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> mEnabledAttachment, mDcBlockerAttachment;
   std::unique_ptr<juce::ParameterAttachment> mInputAttachment;
   std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> mOutputAttachment;
 };
