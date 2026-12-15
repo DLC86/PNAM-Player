@@ -7,6 +7,15 @@ Experimental shared A2 inference backend with planar histories and time-lane SIM
 - Constant-input prewarm and mirrored circular histories.
 - Set NAM_DISABLE_A2_PLANAR=1 before launching the host to compare against the previous backend.
 
-Core: 19df4d0067407d2ab6664fab169b8db00a841122. The implementation adapts MIT-licensed techniques from TONE3000 nam-a2-engine.
+Core: 131af685cccc18d0c540a01b7c780bb809bc3791. The implementation adapts MIT-licensed techniques from TONE3000 nam-a2-engine.
 
 This is an unpublished validation draft. No performance gain is asserted before same-model benchmarks and CI parity tests are complete.
+
+## ARM-specific kernels
+
+- Raspberry Pi 4 / Cortex-A72: dedicated NEON lane-FMA convolution and smaller time tiles (tuning candidate).
+- Raspberry Pi 5 / Cortex-A76: pipelined eight-frame A2 Full assembly tap loop, including the delta convolution during weight ramps; Lite retains generic NEON.
+- Homogeneous Linux ARM CPU detection at model construction; generic NEON fallback for unknown or heterogeneous CPUs and unsupported assembly compilers use intrinsics.
+- NAM_A2_PLANAR_ISA=neon, a72 or a76 selects a diagnostic schedule on AArch64.
+
+Physical-board performance and callback latency are not yet established. These drafts are for validation, not a claim of a measured speedup.
