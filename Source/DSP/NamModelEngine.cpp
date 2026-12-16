@@ -21,6 +21,8 @@ inline constexpr double PI = std::numbers::pi_v<double>;
 #endif
 
 #include "dsp/ResamplingContainer/LanczosResamplingContainer.h"
+#include "dsp/ResamplingContainer/ResamplingContainer.h"
+#include "DSP/PhaseWorkers.h"
 #include "get_dsp.h"
 #include "favero_pnam.h"
 #include "wavenet/a2_fast.h"
@@ -232,6 +234,23 @@ struct NamModelEngine::ResamplerState {
   ::dsp::LanczosResamplingContainer<NAM_SAMPLE, 1, 12> resampler;
 };
 
+struct NamModelEngine::OversamplingState {
+  struct Phase {
+    std::unique_ptr<nam::DSP> clone;
+    nam::DSP* model = nullptr;
+    nam::IParametricControl* control = nullptr;
+    std::vector<float> rendered, input, output;
+    int cooldown = 0;
+  };
+  explicit OversamplingState(double rate, double nativeRate, OversamplingFilter filter)
+      : resampler(rate, static_cast<::dsp::EAntiAliasFilterPhase>(filter), nativeRate) {}
+  ::dsp::ResamplingContainer<NAM_SAMPLE, 1, 32> resampler;
+  std::function<void(NAM_SAMPLE**, NAM_SAMPLE**, int)> callback;
+  std::vector<Phase> phases;
+  std::unique_ptr<PhaseWorkers> workers;
+  int cursor = 0;
+};
+
 NamModelEngine::NamModelEngine() = default;
 NamModelEngine::~NamModelEngine() = default;
 
@@ -420,6 +439,11 @@ bool NamModelEngine::LoadModel(const std::string& modelPath, std::string& errorM
     mGainNeuralValues=loadedValues;
     mControlValues=loadedValues;
     if (mOutputGain.enabled) mControlValues.insert(mControlValues.begin()+static_cast<std::ptrdiff_t>(mOutputGain.index),mOutputGain.defaultValue);
+    // Retain the already normalized, selected-width document for phase clones.
+    // Favero v1 needs its original document, not the normalized host view.
+    auto phaseSource = std::make_shared<const nlohmann::json>(favero ? document : config);
+    mOversamplingState.reset();
+    mPhaseSource = std::move(phaseSource);
     mModel = std::move(loadedModel);
     mRenderedValues = loadedValues;
     mExportSource = std::move(exportSource);
@@ -440,6 +464,21 @@ bool NamModelEngine::LoadModel(const std::string& modelPath, std::string& errorM
   }
 }
 
+void NamModelEngine::SetOversampling(OversamplingSettings settings) {
+  switch (settings.factor) {
+    case 1: case 2: case 4: case 8: case 16: case 32: break;
+    default: throw std::invalid_argument("Invalid oversampling factor");
+  }
+  if (static_cast<int>(settings.filter) < 0 || static_cast<int>(settings.filter) > 2)
+    throw std::invalid_argument("Invalid oversampling filter");
+  mOversampling = settings;
+}
+
+int NamModelEngine::GetLatency() const noexcept {
+  if (mOversamplingState) return mOversamplingState->resampler.GetLatency();
+  return mResamplerState ? mResamplerState->resampler.GetLatency() : 0;
+}
+
 void NamModelEngine::Reset(double sampleRate, int maxBlockSize) {
   if (!IsLoaded()) return;
   mHostSampleRate = sampleRate;
@@ -452,6 +491,56 @@ void NamModelEngine::Reset(double sampleRate, int maxBlockSize) {
   if (mParametricControl)
     mParametricControl->SetParams(mParameterValues);
   mRenderedValues = mParameterValues;
+  mOversamplingState.reset();
+  if (mOversampling.factor > 1) {
+    // Same native-rate-aligned rendering ratio and antialiasing filters as
+    // NAM On Steroids. Independent native-rate phases implement time-scaled
+    // histories even for parametric wrappers which do not forward SetTimeScale.
+    const double ratio = std::round(sampleRate * mOversampling.factor / modelRate);
+    if (!std::isfinite(ratio) || ratio > 256)
+      throw std::runtime_error("Oversampling ratio exceeds the supported phase count");
+    const int count = static_cast<int>(std::max(1.0, ratio));
+    const double renderingRate = modelRate * count;
+    if (std::abs(renderingRate - sampleRate) > 1e-6) {
+      auto state = std::make_unique<OversamplingState>(renderingRate, modelRate, mOversampling.filter);
+      state->resampler.Reset(sampleRate, maxBlockSize);
+      const int capacity = static_cast<int>(std::ceil(maxBlockSize * modelRate / sampleRate)) + 16;
+      state->phases.resize(static_cast<size_t>(count));
+      for (int i = 0; i < count; ++i) {
+        auto& phase = state->phases[static_cast<size_t>(i)];
+        if (i == 0) phase.model = mModel.get();
+        else {
+          if (!mParametricControl) phase.clone = mModel->CloneForPhase();
+          if (!phase.clone) {
+            auto source = *mPhaseSource;
+            phase.clone = mIsFaveroPNAM ? nam::LoadFaveroPNAM(source) : nam::get_dsp(source);
+          }
+          if (!phase.clone) throw std::runtime_error("Could not construct oversampling phase");
+          phase.model = phase.clone.get();
+        }
+        phase.model->SetTimeScale(1);
+        phase.control = dynamic_cast<nam::IParametricControl*>(phase.model);
+        if (mParametricControl && !phase.control)
+          throw std::runtime_error("Oversampling phase lost its parametric controls");
+        if (phase.control) phase.control->SetParams(mParameterValues);
+        phase.rendered = mParameterValues;
+        phase.model->Reset(modelRate, capacity);
+        if (auto* smoothing = dynamic_cast<nam::kernel_weight_smoothing::WeightSmoothingControl*>(phase.model))
+          smoothing->ConfigureKernelSmoothing(std::max(2, static_cast<int>(std::lround(modelRate * 0.100))), 2);
+        phase.input.resize(static_cast<size_t>(capacity));
+        phase.output.resize(static_cast<size_t>(capacity));
+      }
+      const int lanes = mOversampling.multicore ? PhaseWorkers::AutoCount(count) : 1;
+      if (lanes > 1) state->workers = std::make_unique<PhaseWorkers>(lanes);
+      state->callback = [this](NAM_SAMPLE** in, NAM_SAMPLE** out, int frames) {
+        ProcessOversampled(in[0], out[0], frames);
+      };
+      mResamplerState.reset();
+      mOversamplingState = std::move(state);
+      return;
+    }
+  }
+  mModel->SetTimeScale(1);
   if (!NeedToResample()) {
     mResamplerState.reset();
     mModel->Reset(sampleRate, maxBlockSize);
@@ -497,6 +586,49 @@ void NamModelEngine::ProcessModel(float* input, float* output, int numSamples) {
   }
 }
 
+void NamModelEngine::ProcessOversampled(float* input, float* output, int frames) {
+  auto& state = *mOversamplingState;
+  const int count = static_cast<int>(state.phases.size());
+  const int cursor = state.cursor;
+  const int lanes = state.workers ? state.workers->Lanes() : 1;
+  // Independent history for each residue class. Carry the phase cursor across
+  // fractional-rate callbacks and odd blocks; never restart it at phase zero.
+  auto job = [&](int lane) {
+    for (int p = lane; p < count; p += lanes) {
+      auto& phase = state.phases[static_cast<size_t>(p)];
+      const int first = (p - cursor + count) % count;
+      if (first >= frames) continue;
+      const int n = (frames - first + count - 1) / count;
+      if (n > static_cast<int>(phase.input.size()))
+        throw std::runtime_error("Oversampling block exceeded prepared phase capacity");
+      if (!phase.control && phase.model->SupportsStridedProcess()) {
+        phase.model->process_strided(input + first, count, phase.output.data(), 1, n);
+      } else {
+        for (int i = 0; i < n; ++i) phase.input[static_cast<size_t>(i)] = input[first + i * count];
+        for (int offset = 0; offset < n;) {
+          if (phase.control && phase.rendered != mParameterValues && phase.cooldown == 0) {
+            phase.control->SetParams(mParameterValues);
+            phase.rendered = mParameterValues;
+            phase.cooldown = mUpdateIntervalSamples;
+          }
+          int length = n - offset;
+          if (phase.control && phase.rendered != mParameterValues && phase.cooldown > 0)
+            length = std::min(length, phase.cooldown);
+          auto* in = phase.input.data() + offset;
+          auto* out = phase.output.data() + offset;
+          phase.model->process(&in, &out, length);
+          phase.cooldown = std::max(0, phase.cooldown - length);
+          offset += length;
+        }
+      }
+      for (int i = 0; i < n; ++i) output[first + i * count] = phase.output[static_cast<size_t>(i)];
+    }
+  };
+  if (state.workers) state.workers->Run(job);
+  else job(0);
+  state.cursor = (cursor + frames) % count;
+}
+
 void NamModelEngine::Process(float* input, float* output, int numSamples) {
   if (numSamples <= 0) {
     return;
@@ -510,6 +642,12 @@ void NamModelEngine::Process(float* input, float* output, int numSamples) {
   NAM_SAMPLE* inputPtrs[1] = {input};
   NAM_SAMPLE* outputPtrs[1] = {output};
 
+  if (mOversamplingState) {
+    mOversamplingState->resampler.ProcessBlock(inputPtrs, outputPtrs, numSamples,
+                                                mOversamplingState->callback);
+    ApplyOutputGain(output, numSamples);
+    return;
+  }
   if (!NeedToResample() || mResamplerState == nullptr) {
     ProcessModel(input, output, numSamples);
     ApplyOutputGain(output,numSamples);

@@ -139,6 +139,61 @@ void TestOutputVolume(const std::filesystem::path& directory, const nlohmann::js
   std::filesystem::remove(path);
 }
 
+void TestOversampling(const std::filesystem::path& directory,
+                      const nlohmann::json& source, const std::vector<float>& input) {
+  using namespace namparametric::dsp;
+  const auto path = directory / "hyper_a2_low_rank.nam";
+  const auto bakedPath = directory / "oversampling-baked.nam";
+  const std::vector<float> settings{2, 1};
+  { std::ofstream file(bakedPath); file << NamModelEngine::BakeStaticModel(source, settings, "oversampling.pnam"); }
+  for (auto size : {ModelSize::Lite, ModelSize::Full}) {
+    NamModelEngine parametric, fixed;
+    std::string error;
+    Check(parametric.LoadModel(path.string(), error, size), error);
+    Check(fixed.LoadModel(bakedPath.string(), error, size), error);
+    Check(parametric.SetParameterValues(settings), "Oversampling controls rejected");
+    for (auto filter : {OversamplingFilter::MinimumPhase, OversamplingFilter::LinearShort,
+                        OversamplingFilter::LinearLong}) {
+      parametric.SetOversampling({2, filter, false});
+      fixed.SetOversampling({2, filter, false});
+      const auto serial = Render(parametric, input);
+      Compare(serial, Render(fixed, input));
+      Check(parametric.GetLatency() == fixed.GetLatency(), "Phase latency depends on model type");
+      Check(filter == OversamplingFilter::MinimumPhase ? parametric.GetLatency() == 0
+                                                        : parametric.GetLatency() > 0,
+            "Incorrect integer-ratio filter latency");
+      parametric.SetOversampling({2, filter, true});
+      Compare(Render(parametric, input), serial);
+    }
+    // A noninteger host/native ratio generates variable inner block lengths.
+    // The global phase cursor must remain continuous, with identical serial
+    // and multicore behavior while moving continuous and switch controls.
+    auto moving = [&](bool multicore) {
+      parametric.SetOversampling({4, OversamplingFilter::MinimumPhase, multicore});
+      Check(parametric.SetParameterValues(settings), "Control initialization failed");
+      parametric.Reset(44100, 257);
+      std::vector<float> x(8192), y(x.size());
+      for (size_t i = 0; i < x.size(); ++i) x[i] = input[i % input.size()];
+      for (size_t offset = 0; offset < x.size();) {
+        const int n = static_cast<int>(std::min<size_t>(1 + (offset % 257), x.size() - offset));
+        if (offset > 512)
+          Check(parametric.SetParameterValues(std::vector<float>{4, 0}), "Moving control rejected");
+        parametric.Process(x.data() + offset, y.data() + offset, n);
+        offset += static_cast<size_t>(n);
+      }
+      Check(std::all_of(y.begin(), y.end(), [](float v) { return std::isfinite(v); }),
+            "Nonfinite oversampled parametric output");
+      return y;
+    };
+    const auto serial = moving(false);
+    Compare(moving(true), serial);
+    parametric.SetOversampling({});
+    parametric.Reset(48000, 257);
+    Check(parametric.GetLatency() == 0, "Disabling oversampling retained filter latency");
+  }
+  std::filesystem::remove(bakedPath);
+}
+
 void TestFilm(const std::filesystem::path& directory, const nlohmann::json& original,
               const std::vector<float>& input) {
   const auto path = directory / "film.pnam";
@@ -191,6 +246,9 @@ void TestFilm(const std::filesystem::path& directory, const nlohmann::json& orig
       Check(live.LoadModel(path.string(), error, size), error);
       Check(fixed.LoadModel(bakedPath.string(), error, size), error);
       Check(live.SetParameterValues(settings), "FiLMA2 controls rejected");
+      Compare(Render(live, input), Render(fixed, input));
+      live.SetOversampling({2, namparametric::dsp::OversamplingFilter::MinimumPhase, true});
+      fixed.SetOversampling({2, namparametric::dsp::OversamplingFilter::MinimumPhase, false});
       Compare(Render(live, input), Render(fixed, input));
     }
   }
@@ -312,6 +370,7 @@ int main(int argc, const char* const* argv) {
     TestMalformedFiles(directory, Read(directory / "hyper_a2_low_rank.nam"));
     TestOutputVolume(directory, Read(directory / "hyper_a2_low_rank.nam"), input);
     TestFilm(directory, Read(directory / "hyper_a2_low_rank.nam"), input);
+    TestOversampling(directory, Read(directory / "hyper_a2_low_rank.nam"), input);
     TestCalibration(directory);
     std::cout << "HyperA2 Full/Lite engine tests passed\n";
   } catch (const std::exception& error) {

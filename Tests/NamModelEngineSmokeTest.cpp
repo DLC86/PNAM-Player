@@ -140,6 +140,21 @@ void TestFaveroPNAM() {
       if (!std::isfinite(actual) || std::abs(actual - expected) > 2e-4f)
         throw std::runtime_error("Favero PNAM preactivation FiLM parity mismatch");
   }
+  // All supported factors use the same filter and phase machinery, including
+  // parametric v1 models. At 48 kHz minimum phase reports zero latency.
+  for (int factor : {2, 4, 8, 16, 32}) {
+    engine.SetOversampling({factor, OversamplingFilter::MinimumPhase, false});
+    engine.Reset(48000, 257);
+    std::vector<float> in(257, .1f), out(257);
+    for (int block = 0; block < 4; ++block) {
+      if (!engine.SetParameterValues(std::vector<float>{float(block + 1)}))
+        throw std::runtime_error("Oversampled Favero control rejected");
+      engine.Process(in.data(), out.data(), 257);
+      if (!std::all_of(out.begin(), out.end(), [](float v) { return std::isfinite(v); }))
+        throw std::runtime_error("Nonfinite oversampled Favero output");
+    }
+    if (engine.GetLatency() != 0) throw std::runtime_error("Minimum phase latency mismatch");
+  }
   const std::vector<float> invalid{11};
   if (engine.SetParameterValues(invalid)) throw std::runtime_error("Favero invalid control accepted");
   std::cout << "Favero PNAM: native FiLM and knob mapping parity passed\n";

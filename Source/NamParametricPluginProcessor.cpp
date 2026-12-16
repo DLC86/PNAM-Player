@@ -188,12 +188,14 @@ void NamParametricPluginAudioProcessor::prepareToPlay(const double sampleRate,
     if (mActiveProcessingState != nullptr) {
       mActiveProcessingState->model->Reset(sampleRate, preparedBlockSize);
       mActiveProcessingState->rightModel->Reset(sampleRate, preparedBlockSize);
+      mActiveLatency.store(mActiveProcessingState->model->GetLatency(), std::memory_order_release);
     }
     if (mStagedProcessingState != nullptr) {
       mStagedProcessingState->model->Reset(sampleRate, preparedBlockSize);
       mStagedProcessingState->rightModel->Reset(sampleRate, preparedBlockSize);
     }
   }
+  setLatencySamples(mActiveLatency.load(std::memory_order_acquire));
 
   {
     std::lock_guard<std::mutex> lock(mIrLoadMutex);
@@ -292,7 +294,11 @@ void NamParametricPluginAudioProcessor::processBlock(juce::AudioBuffer<float>& b
       return SafetyFault::Input;
 
     if (model != nullptr && model->IsLoaded()) {
-      model->Process(mInputScratch.data(), mOutputScratch.data(), chunkSize);
+      try {
+        model->Process(mInputScratch.data(), mOutputScratch.data(), chunkSize);
+      } catch (...) {
+        return SafetyFault::NeuralOutput;
+      }
     } else {
       std::copy_n(mInputScratch.data(), chunkSize, mOutputScratch.data());
     }
@@ -364,6 +370,18 @@ NamParametricPluginAudioProcessor::CreateParameterLayout() {
       juce::ParameterID(ParamIDs::stereo, 2), "Stereo", false));
   params.push_back(std::make_unique<juce::AudioParameterBool>(
       juce::ParameterID(ParamIDs::dcBlocker, 3), "DC Blocker", true));
+  // These change DSP topology and latency, not sample-accurate automation.
+  params.push_back(std::make_unique<juce::AudioParameterChoice>(
+      juce::ParameterID(ParamIDs::oversampling, 4), "Oversampling",
+      juce::StringArray{"OFF", "2x", "4x", "8x", "16x", "32x"}, 0,
+      juce::AudioParameterChoiceAttributes().withAutomatable(false)));
+  params.push_back(std::make_unique<juce::AudioParameterChoice>(
+      juce::ParameterID(ParamIDs::oversamplingFilter, 4), "Oversampling Filter",
+      juce::StringArray{"Minimum Phase", "Linear Phase Short", "Linear Phase Long"}, 0,
+      juce::AudioParameterChoiceAttributes().withAutomatable(false)));
+  params.push_back(std::make_unique<juce::AudioParameterBool>(
+      juce::ParameterID(ParamIDs::oversamplingMulticore, 4), "Oversampling Multicore", true,
+      juce::AudioParameterBoolAttributes().withAutomatable(false)));
   return {params.begin(), params.end()};
 }
 
@@ -376,6 +394,7 @@ void NamParametricPluginAudioProcessor::TryPromoteStagedModel() {
   if (mClearModelStaged) {
     mRetiredProcessingState = std::move(mActiveProcessingState);
     mClearModelStaged = false;
+    mActiveLatency.store(0, std::memory_order_release);
     return;
   }
   if (mStagedProcessingState == nullptr) {
@@ -384,6 +403,7 @@ void NamParametricPluginAudioProcessor::TryPromoteStagedModel() {
 
   mRetiredProcessingState = std::move(mActiveProcessingState);
   mActiveProcessingState = std::move(mStagedProcessingState);
+  mActiveLatency.store(mActiveProcessingState->model->GetLatency(), std::memory_order_release);
 }
 
 void NamParametricPluginAudioProcessor::TryPromoteStagedIr() {
@@ -424,8 +444,9 @@ void NamParametricPluginAudioProcessor::StartModelLoad(
   std::lock_guard<std::mutex> lock(mLoadMutex);
   mRequestedModelPath = modelFile.getFullPathName();
   mRequestedRestoredValues = restoredValues;
+  mRequestedOversampling = ReadOversamplingSettings();
   LoadRequest request{modelFile, std::move(restoredValues), ++mLatestLoadRequestId, mModelSize,
-                      preserveRuntimeParameters};
+                      preserveRuntimeParameters, mRequestedOversampling};
   if (mLoadFuture.has_value()) {
     mQueuedLoadRequest = std::move(request);
     mStatusText = "Queued model: " + modelFile.getFileName();
@@ -448,6 +469,7 @@ void NamParametricPluginAudioProcessor::BeginModelLoadLocked(LoadRequest request
     result.requestId = loadRequest.requestId;
     result.preserveRuntimeParameters = loadRequest.preserveRuntimeParameters;
     result.restoredValues = std::move(loadRequest.restoredValues);
+    try {
     auto model = std::make_unique<namparametric::dsp::NamModelEngine>();
     auto rightModel = std::make_unique<namparametric::dsp::NamModelEngine>();
 
@@ -458,14 +480,17 @@ void NamParametricPluginAudioProcessor::BeginModelLoadLocked(LoadRequest request
       return result;
     }
 
+    model->SetOversampling(loadRequest.oversampling);
+    rightModel->SetOversampling(loadRequest.oversampling);
     for (;;) {
       const uint64_t generationBefore = hostConfig->generation.load(std::memory_order_acquire);
       if ((generationBefore & 1ULL) != 0) {
         continue;
       }
       const double sampleRate = hostConfig->sampleRate.load(std::memory_order_relaxed);
+      // Keep native-rate history capacity modest when creating many phases.
       const int blockSize = std::max(hostConfig->blockSize.load(std::memory_order_relaxed),
-                                     kMinimumModelResetBlockSize);
+                                     loadRequest.oversampling.factor > 1 ? 256 : kMinimumModelResetBlockSize);
       if (generationBefore != hostConfig->generation.load(std::memory_order_acquire)) {
         continue;
       }
@@ -494,6 +519,15 @@ void NamParametricPluginAudioProcessor::BeginModelLoadLocked(LoadRequest request
     }
     result.processingState = std::move(processingState);
     return result;
+    } catch (const std::exception& e) {
+      result.success = false;
+      result.message = "Model/oversampling preparation failed: " + juce::String(e.what());
+      return result;
+    } catch (...) {
+      result.success = false;
+      result.message = "Model/oversampling preparation failed.";
+      return result;
+    }
   }));
 }
 
@@ -528,7 +562,16 @@ void NamParametricPluginAudioProcessor::CollectCompletedModelLoad() {
           }
         }
       }
-      ApplyRestoredValues(result);
+      try {
+        ApplyRestoredValues(result);
+      } catch (const std::exception& e) {
+        result.success = false;
+        mStatusText = "Model/oversampling preparation failed: " + juce::String(e.what());
+      } catch (...) {
+        result.success = false;
+        mStatusText = "Model/oversampling preparation failed.";
+      }
+      if (result.success) {
       mSupportsModelSizeSelection = result.processingState->model->SupportsSizeSelection();
       mExportSource = result.processingState->model->GetExportSource();
       mStagedProcessingState = std::move(result.processingState);
@@ -537,6 +580,11 @@ void NamParametricPluginAudioProcessor::CollectCompletedModelLoad() {
       mModelPath = result.loadedPath;
       mStatusText = result.message;
       mClearModelStaged = false;
+      } else {
+        const auto* previous = mStagedProcessingState ? mStagedProcessingState.get() : mActiveProcessingState.get();
+        mModelSize = previous ? previous->model->GetModelSize() : namparametric::dsp::ModelSize::Full;
+        mRequestedModelPath = mModelPath;
+      }
     }
   }
 
@@ -613,7 +661,8 @@ void NamParametricPluginAudioProcessor::ApplyRestoredValues(AsyncLoadResult& res
       if ((generation & 1ULL) != 0) continue;
       const auto rate = mHostProcessingConfig->sampleRate.load(std::memory_order_relaxed);
       const auto block = std::max(mHostProcessingConfig->blockSize.load(std::memory_order_relaxed),
-                                  kMinimumModelResetBlockSize);
+                                  result.processingState->model->GetOversampling().factor > 1
+                                      ? 256 : kMinimumModelResetBlockSize);
       if (generation != mHostProcessingConfig->generation.load(std::memory_order_acquire)) continue;
       result.processingState->model->Reset(rate, block);
       result.processingState->rightModel->Reset(rate, block);
@@ -1017,6 +1066,17 @@ void NamParametricPluginAudioProcessor::setStateInformation(const void* data,
     dcState.setProperty("value", 1.0f, nullptr);
     tree.addChild(dcState, -1, nullptr);
   }
+  // Backward-compatible defaults for sessions saved before 0.6.1.
+  for (const auto& entry : {std::pair{ParamIDs::oversampling, 0.0f},
+                            std::pair{ParamIDs::oversamplingFilter, 0.0f},
+                            std::pair{ParamIDs::oversamplingMulticore, 1.0f}}) {
+    if (!tree.getChildWithProperty("id", entry.first).isValid()) {
+      juce::ValueTree parameter("PARAM");
+      parameter.setProperty("id", entry.first, nullptr);
+      parameter.setProperty("value", entry.second, nullptr);
+      tree.addChild(parameter, -1, nullptr);
+    }
+  }
   mValueTree.replaceState(tree);
   {
     std::lock_guard<std::mutex> lock(mLoadMutex);
@@ -1072,9 +1132,42 @@ void NamParametricPluginAudioProcessor::setStateInformation(const void* data,
   }
 }
 
+namparametric::dsp::OversamplingSettings NamParametricPluginAudioProcessor::ReadOversamplingSettings() const {
+  using namespace namparametric::dsp;
+  const auto read = [this](const char* id) {
+    return static_cast<int>(mValueTree.getRawParameterValue(id)->load(std::memory_order_relaxed));
+  };
+  return {1 << std::clamp(read(ParamIDs::oversampling), 0, 5),
+          static_cast<OversamplingFilter>(std::clamp(read(ParamIDs::oversamplingFilter), 0, 2)),
+          read(ParamIDs::oversamplingMulticore) != 0};
+}
+
+void NamParametricPluginAudioProcessor::CheckOversamplingSettings() {
+  juce::String path;
+  std::vector<RestoredRuntimeParameterValue> restored;
+  bool preserve = false;
+  {
+    std::lock_guard<std::mutex> lock(mLoadMutex);
+    const auto desired = ReadOversamplingSettings();
+    if (desired == mRequestedOversampling) return;
+    const auto previous = mRequestedOversampling;
+    mRequestedOversampling = desired;
+    // Filter/multicore preferences while OFF do not require a DSP rebuild.
+    if (previous.factor == 1 && desired.factor == 1) return;
+    path = mRequestedModelPath.isEmpty() ? mModelPath : mRequestedModelPath;
+    restored = mRequestedRestoredValues;
+    preserve = path == mModelPath;
+  }
+  if (path.isNotEmpty())
+    StartModelLoad(juce::File(path), std::move(restored), preserve);
+}
+
 void NamParametricPluginAudioProcessor::timerCallback() {
+  CheckOversamplingSettings();
   CollectCompletedModelLoad();
   CollectCompletedIrLoad();
+  const int latency = mActiveLatency.load(std::memory_order_acquire);
+  if (getLatencySamples() != latency) setLatencySamples(latency);
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() {

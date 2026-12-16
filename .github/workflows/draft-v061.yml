@@ -1,0 +1,197 @@
+name: PNAM Player 0.6.1 draft
+
+on:
+  push:
+    branches: [release/v0.6.1]
+  workflow_dispatch:
+
+concurrency:
+  group: pnam-player-draft-061
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  prepare-draft:
+    if: github.ref == 'refs/heads/release/v0.6.1'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the 0.6.1 draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          grep -Fx 'project(NamParametricPlugin VERSION 0.6.1)' CMakeLists.txt
+          if gh release view v0.6.1 --json isDraft --jq .isDraft > draft-state; then
+            test "$(cat draft-state)" = true
+            gh release edit v0.6.1 --draft --target "$GITHUB_SHA" --notes-file docs/release-0.6.1.md
+          else
+            gh release create v0.6.1 --draft --target "$GITHUB_SHA" --title 'PNAM Player 0.6.1' --notes-file docs/release-0.6.1.md
+          fi
+  build-macos:
+    runs-on: macos-15-intel
+
+    steps:
+      - name: Use pinned Eigen GitHub mirror
+        shell: bash
+        run: git config --global url.https://github.com/eigenteam/eigen-git-mirror.git.insteadOf https://gitlab.com/libeigen/eigen
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Verify native planar kernels
+        run: |
+          c++ -std=c++17 -O3 external/nam_core_parametric/tools/test/test_a2_planar.cpp -o "${RUNNER_TEMP}/planar"
+          "${RUNNER_TEMP}/planar"
+      - name: Install Ninja
+        run: brew install ninja
+
+      - name: Configure
+        run: cmake --preset mac-release -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 -DNAM_PARAMETRIC_BUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build --preset mac-release --parallel 3 --target NamParametricPlugin_VST3 NamParametricPlugin_AU NamParametricPlugin_Standalone static_export_test hyper_a2_engine_test ir_normalization_test nam_model_smoke_test hyper_a2_processor_test
+
+      - name: Verify audio, calibration and control smoothing
+        run: ctest --test-dir build/mac-release --output-on-failure --no-tests=error -R '^(static_export|hyper_a2_engine|hyper_a2_processor|ir_normalization|favero_pnam)$'
+
+      - name: Verify macOS 12 deployment for all universal bundles
+        run: python3 scripts/check_macos_deployment.py build/mac-release/NamParametricPlugin_artefacts/Release
+
+      - name: Package artifacts
+        run: |
+          set -euo pipefail
+          ARTEFACT_DIR="build/mac-release/NamParametricPlugin_artefacts/Release"
+          VERSION="0.6.1"
+          mkdir -p dist
+          for entry in Standalone/app VST3/vst3 AU/component; do
+            format="${entry%/*}"
+            extension="${entry#*/}"
+            lipo "${ARTEFACT_DIR}/$format/PNAM Player.$extension/Contents/MacOS/PNAM Player" -verify_arch arm64 x86_64
+          done
+
+          ditto -c -k --sequesterRsrc --keepParent \
+            "${ARTEFACT_DIR}/Standalone/PNAM Player.app" \
+            "dist/PNAM-Player-${VERSION}-macOS-Standalone.zip"
+
+          ditto -c -k --sequesterRsrc --keepParent \
+            "${ARTEFACT_DIR}/VST3/PNAM Player.vst3" \
+            "dist/PNAM-Player-${VERSION}-macOS-VST3.zip"
+
+          ditto -c -k --sequesterRsrc --keepParent \
+            "${ARTEFACT_DIR}/AU/PNAM Player.component" \
+            "dist/PNAM-Player-${VERSION}-macOS-AU.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: draft-macos
+          path: dist/*.zip
+          if-no-files-found: error
+
+  build-windows:
+    runs-on: windows-2022
+
+    steps:
+      - name: Use pinned Eigen GitHub mirror
+        shell: bash
+        run: git config --global url.https://github.com/eigenteam/eigen-git-mirror.git.insteadOf https://gitlab.com/libeigen/eigen
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Ninja
+        run: choco install ninja -y
+
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          vsversion: '2022'
+          toolset: '14.44'
+
+      - name: Verify native planar kernels
+        shell: cmd
+        run: |
+          cl /std:c++17 /O2 /EHsc external\nam_core_parametric\tools\test\test_a2_planar.cpp /Fe:planar.exe
+          planar.exe
+      - name: Configure
+        run: cmake --preset windows-release -DNAM_PARAMETRIC_BUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build --preset windows-release --parallel 3 --target NamParametricPlugin_VST3 NamParametricPlugin_Standalone static_export_test hyper_a2_engine_test ir_normalization_test nam_model_smoke_test hyper_a2_processor_test
+
+      - name: Verify audio, calibration and control smoothing
+        run: ctest --test-dir build/windows-release --output-on-failure --no-tests=error -R '^(static_export|hyper_a2_engine|hyper_a2_processor|ir_normalization|favero_pnam)$'
+
+      - name: Package artifacts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $artefactDir = "build/windows-release/NamParametricPlugin_artefacts/Release"
+          $version = "0.6.1"
+          $info = (Get-Item -LiteralPath "$artefactDir/Standalone/PNAM Player.exe").VersionInfo
+          if ($info.FileVersion -ne $version -or $info.ProductVersion -ne $version) { throw 'Binary version mismatch' }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+
+          Compress-Archive -Path "$artefactDir/Standalone/PNAM Player.exe", "$artefactDir/Standalone/THIRD-PARTY-NOTICES.md", "$artefactDir/Standalone/CREDITS.md" `
+            -DestinationPath "dist/PNAM-Player-$version-Windows-Standalone.zip"
+
+          Compress-Archive -Path "$artefactDir/VST3/PNAM Player.vst3" `
+            -DestinationPath "dist/PNAM-Player-$version-Windows-VST3.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: draft-windows
+          path: dist/*.zip
+          if-no-files-found: error
+
+  build-linux:
+    permissions:
+      contents: write
+    uses: ./.github/workflows/linux-build.yml
+    with:
+      source_ref: ${{ github.sha }}
+      run_model_tests: true
+
+  upload-draft:
+    permissions:
+      contents: write
+    needs: [prepare-draft, build-macos, build-windows, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Verify and attach the seven build packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          assets=()
+          for suffix in Windows-Standalone.zip Windows-VST3.zip macOS-Standalone.zip macOS-VST3.zip macOS-AU.zip Linux-x86_64-Standalone.tar.gz Linux-x86_64-VST3.tar.gz; do
+            asset="packages/PNAM-Player-0.6.1-$suffix"
+            test -s "$asset"
+            case "$asset" in
+              *.zip) python3 -m zipfile -t "$asset" ;;
+              *.tar.gz) tar -tzf "$asset" > /dev/null ;;
+            esac
+            assets+=("$asset")
+          done
+          test "$(gh release view v0.6.1 --json isDraft --jq .isDraft)" = true
+          test "$(gh release view v0.6.1 --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
+          gh release upload v0.6.1 "${assets[@]}" --clobber
+          test "$(gh release view v0.6.1 --json isDraft --jq .isDraft)" = true
+          for asset in "${assets[@]}"; do
+            name="${asset##*/}"
+            size="$(stat -c '%s' "$asset")"
+            test "$(gh release view v0.6.1 --json assets --jq ".assets[] | select(.name == \"$name\") | .size")" = "$size"
+          done

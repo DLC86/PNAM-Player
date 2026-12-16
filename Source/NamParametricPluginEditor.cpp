@@ -13,7 +13,7 @@
 #include "TtsBranding.h"
 
 namespace {
-constexpr int kTopBarHeight = 110;
+constexpr int kTopBarHeight = 140;
 constexpr int kModelBarHeight = 64;
 constexpr int kIrBarHeight = 64;
 constexpr int kDefaultWidth = 640;
@@ -348,6 +348,9 @@ NamParametricPluginAudioProcessorEditor::NamParametricPluginAudioProcessorEditor
   mStereoAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
       mProcessor.mValueTree, NamParametricPluginAudioProcessor::ParamIDs::stereo,
       mTopBar.getStereoButton());
+  mOversamplingAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
+      mProcessor.mValueTree, NamParametricPluginAudioProcessor::ParamIDs::oversampling,
+      mTopBar.getOversamplingSelector());
 
   UpdateRuntimeParameterControls();
   UpdateModelBarInfo();
