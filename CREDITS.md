@@ -13,6 +13,7 @@ imply endorsement, and each component retains its original license.
 | **[Steven Atkinson](https://github.com/sdatkinson)** and NAM contributors — [NeuralAmpModelerCore](https://github.com/sdatkinson/NeuralAmpModelerCore), [Neural Amp Modeler](https://github.com/sdatkinson/neural-amp-modeler), [AudioDSPTools](https://github.com/sdatkinson/AudioDSPTools) | Original NAM/A2 model and DSP infrastructure, static-model ecosystem and resampling library. |
 | **[Mike Oliphant](https://github.com/mikeoliphant)** — [NeuralAudio](https://github.com/mikeoliphant/NeuralAudio) | Multi-frame convolution optimization adapted into this fork's HyperA2 fast path. The original MIT copyright and license are reproduced in the distributed notices. |
 | **[Mihir Shrivastava](https://github.com/MihirShrivastav)** — [nam-runtime-x86-turbo (namturbo)](https://github.com/MihirShrivastav/nam-runtime-x86-turbo) | SIMD frame tiling and time-lane layout inspiring the shared A2 SIMD optimizations introduced in PNAM Player 0.5.6. MIT; the original copyright and license are retained in the pinned core's `docs/licenses/namturbo-MIT.txt`. |
+| **[TONE3000](https://github.com/tone-3000)** — [nam-a2-engine](https://github.com/tone-3000/nam-a2-engine) | Planar time-lane SIMD kernels and explicit register tiling adapted into the shared A2 inference core for PNAM Player 0.6.0, including the basis for the Cortex-A76 optimizations. MIT; original copyright and license are retained in the distributed third-party notices. |
 | **[DLC86](https://github.com/DLC86)** — [NAM Parametric Plugin fork](https://github.com/DLC86/NamParametricPlugin), [ParaNAM Trainer](https://github.com/DLC86/ParaNAM-Trainer), [NAM On Steroids / NAM Oversampler](https://github.com/DLC86/NAM-Oversampler) | HyperA2 Full/Lite integration and fast path, switches, static export, calibration, de-click, UI and packaging extensions. Calibration equations and UI/branding references derive from NAM On Steroids. |
 
 The exact inference-core, JUCE and AudioDSPTools revisions are pinned by Git
@@ -48,6 +49,3 @@ separate trademark or logo license.
 For the released implementation, use the version tag or
 [main](https://github.com/DLC86/NamParametricPlugin/tree/main)
 and initialize its pinned submodules.
-
-
-- **[TONE3000](https://github.com/tone-3000/nam-a2-engine)** — planar time-lane A2 kernel and explicit register tiling (MIT); see distributed third-party notices.

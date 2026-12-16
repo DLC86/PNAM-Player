@@ -271,7 +271,7 @@ NeuralAudio. The A2 SIMD optimizations introduced in version 0.5.6 are inspired 
 **[Mihir Shrivastava](https://github.com/MihirShrivastav)**'s
 [nam-runtime-x86-turbo (namturbo)](https://github.com/MihirShrivastav/nam-runtime-x86-turbo)
 (MIT), particularly its frame tiling and time-lane SIMD layout, adapted to the
-shared parametric HyperA2/FiLMA2 runtime. Native ParametricNAM v1 support builds on **[Faverooo](https://github.com/Faverooo)**'s
+shared parametric HyperA2/FiLMA2 runtime. The latest A2 optimizations in version 0.6.0 build on **[TONE3000](https://github.com/tone-3000)**'s MIT-licensed [nam-a2-engine](https://github.com/tone-3000/nam-a2-engine), especially its planar time-lane SIMD kernels and explicit register tiling, adapted to the shared static and parametric A2 runtime. Native ParametricNAM v1 support builds on **[Faverooo](https://github.com/Faverooo)**'s
 [reference trainer](https://github.com/Faverooo/ParametricNAM-Training) and
 [reference inference core](https://github.com/Faverooo/ParametricNeuralAmpModelerCore)
 (MIT). DLC86 maintains this fork and its extensions.
