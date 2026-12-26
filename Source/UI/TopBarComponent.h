@@ -12,6 +12,7 @@ class TopBarComponent final : public juce::Component {
   juce::Slider& getInputSlider() { return mInputKnob; }
   juce::Slider& getOutputSlider() { return mOutputKnob; }
   juce::Button& getStereoButton() { return mStereo; }
+  juce::ComboBox& getOversamplingSelector() { return mOversampling; }
 
  private:
   class StereoButton final : public juce::Button {
@@ -20,6 +21,8 @@ class TopBarComponent final : public juce::Component {
     void paintButton(juce::Graphics&, bool highlighted, bool down) override;
   };
   StereoButton mStereo;
+  juce::Label mOversamplingLabel;
+  juce::ComboBox mOversampling;
   struct KnobColumn {
     juce::Label tag;
     juce::Slider knob{juce::Slider::RotaryVerticalDrag, juce::Slider::NoTextBox};

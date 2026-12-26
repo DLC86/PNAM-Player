@@ -14,6 +14,13 @@ namespace namparametric::dsp {
 
 enum class ModelSize { Full, Lite };
 enum class OutputMode { Raw, Normalized, Calibrated, Auto };
+enum class OversamplingFilter { MinimumPhase, LinearShort, LinearLong };
+struct OversamplingSettings {
+  int factor = 1;
+  OversamplingFilter filter = OversamplingFilter::MinimumPhase;
+  bool multicore = true;
+  bool operator==(const OversamplingSettings&) const = default;
+};
 // HyperWaveNet uses one network with fixed 100 ms updates and
 // per-sample linear coefficient interpolation over 100 ms.
 struct ModelParameterInfo {
@@ -47,6 +54,9 @@ class NamModelEngine {
   [[nodiscard]] double GetInputCalibrationGainDb(double interfaceLevel, bool enabled) const;
   [[nodiscard]] double GetOutputCalibrationGainDb(double interfaceLevel, OutputMode mode) const;
 
+  void SetOversampling(OversamplingSettings settings);
+  [[nodiscard]] OversamplingSettings GetOversampling() const noexcept { return mOversampling; }
+  [[nodiscard]] int GetLatency() const noexcept;
   void Reset(double sampleRate, int maxBlockSize);
   void Process(float* input, float* output, int numSamples);
 
@@ -58,6 +68,11 @@ class NamModelEngine {
  
  private:
   struct ResamplerState;
+  struct OversamplingState;
+  void ProcessOversampled(float* input, float* output, int frames);
+  OversamplingSettings mOversampling;
+  std::shared_ptr<const nlohmann::json> mPhaseSource;
+  std::unique_ptr<OversamplingState> mOversamplingState;
   [[nodiscard]] double GetModelSampleRateForProcessing() const;
   [[nodiscard]] bool NeedToResample() const;
   void ProcessModel(float* input, float* output, int numSamples);

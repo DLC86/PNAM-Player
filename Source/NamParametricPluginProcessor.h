@@ -27,6 +27,9 @@ class NamParametricPluginAudioProcessor final : public juce::AudioProcessor, pri
     static constexpr const char* outputMode = "outputMode";
     static constexpr const char* stereo = "stereo";
     static constexpr const char* dcBlocker = "dcBlocker";
+    static constexpr const char* oversampling = "oversampling";
+    static constexpr const char* oversamplingFilter = "oversamplingFilter";
+    static constexpr const char* oversamplingMulticore = "oversamplingMulticore";
   };
 
   struct RuntimeParameterInfo {
@@ -157,6 +160,7 @@ class NamParametricPluginAudioProcessor final : public juce::AudioProcessor, pri
     uint64_t requestId = 0;
     namparametric::dsp::ModelSize size = namparametric::dsp::ModelSize::Full;
     bool preserveRuntimeParameters = false;
+    namparametric::dsp::OversamplingSettings oversampling;
   };
 
   struct IrLoadRequest {
@@ -202,6 +206,10 @@ class NamParametricPluginAudioProcessor final : public juce::AudioProcessor, pri
   void StageIrClear();
   void TryPromoteStagedIr();
   void timerCallback() override;
+  namparametric::dsp::OversamplingSettings ReadOversamplingSettings() const;
+  void CheckOversamplingSettings();
+  namparametric::dsp::OversamplingSettings mRequestedOversampling;
+  std::atomic<int> mActiveLatency{0};
 
   mutable std::mutex mLoadMutex;
   std::optional<std::future<AsyncLoadResult>> mLoadFuture;

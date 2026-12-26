@@ -17,7 +17,8 @@ CalibrationSettingsComponent::CalibrationSettingsComponent(
       "Input calibration is your interface's analog input level at 0 dBFS. "
       "Changing it adjusts model drive only. Calibrated output is referenced when "
       "loading a model or changing Output mode/level, as in NAM Oversampler. "
-      "Parametric models use single-network 100/100 ms linear weight smoothing.",
+      "Oversampling uses native-rate phase histories with 100/100 ms parametric weight smoothing. "
+      "Linear phase filters add latency; multicore distributes phases across worker threads.",
       juce::dontSendNotification);
   mHelp.setFont(juce::Font(juce::FontOptions(12.0f)));
   mHelp.setColour(juce::Label::textColourId, nam::ui::Colours::textSecondary);
@@ -48,8 +49,11 @@ CalibrationSettingsComponent::CalibrationSettingsComponent(
   };
   mOutput.addItemList({"Raw", "Normalized", "Calibrated", "Auto"}, 1);
   mOutput.setColour(juce::ComboBox::backgroundColourId, nam::ui::Colours::background);
+  mFilterLabel.setText("Oversampling filter", juce::dontSendNotification);
+  mOversamplingFilter.addItemList({"Minimum Phase", "Linear Phase Short", "Linear Phase Long"}, 1);
+  mOversamplingFilter.setColour(juce::ComboBox::backgroundColourId, nam::ui::Colours::background);
   for (auto* child : std::initializer_list<juce::Component*>{
-      &mTitle, &mInputLabel, &mOutputLabel, &mHelp, &mEnabled, &mInput, &mOutput, &mDcBlocker})
+      &mTitle, &mInputLabel, &mOutputLabel, &mHelp, &mEnabled, &mInput, &mOutput, &mDcBlocker, &mFilterLabel, &mOversamplingFilter, &mMulticore})
     addAndMakeVisible(child);
   using IDs = NamParametricPluginAudioProcessor::ParamIDs;
   mEnabledAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
@@ -78,7 +82,11 @@ CalibrationSettingsComponent::CalibrationSettingsComponent(
   }
   mOutputAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
       state, IDs::outputMode, mOutput);
-  setSize(440, 278);
+  mFilterAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
+      state, IDs::oversamplingFilter, mOversamplingFilter);
+  mMulticoreAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
+      state, IDs::oversamplingMulticore, mMulticore);
+  setSize(440, 366);
 }
 
 void CalibrationSettingsComponent::DisplayInputCalibration(float value) {
@@ -100,6 +108,10 @@ void CalibrationSettingsComponent::resized() {
   mOutputLabel.setBounds(output.removeFromLeft(125));
   mOutput.setBounds(output.reduced(0, 3));
   mDcBlocker.setBounds(bounds.removeFromTop(28));
+  auto filter = bounds.removeFromTop(32);
+  mFilterLabel.setBounds(filter.removeFromLeft(138));
+  mOversamplingFilter.setBounds(filter.reduced(0, 3));
+  mMulticore.setBounds(bounds.removeFromTop(28));
   bounds.removeFromTop(8);
   mHelp.setBounds(bounds);
 }

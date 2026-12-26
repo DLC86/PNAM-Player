@@ -65,6 +65,12 @@ TopBarComponent::TopBarComponent() {
   addAndMakeVisible(mOutput.knob);
   addAndMakeVisible(mOutput.value);
   addAndMakeVisible(mStereo);
+  ConfigureTag(mOversamplingLabel, "Oversampling");
+  mOversampling.addItemList({"OFF", "2x", "4x", "8x", "16x", "32x"}, 1);
+  mOversampling.setTooltip("Model oversampling (same for realtime and offline rendering)");
+  mOversampling.setColour(juce::ComboBox::backgroundColourId, nam::ui::Colours::background);
+  addAndMakeVisible(mOversamplingLabel);
+  addAndMakeVisible(mOversampling);
 
   mInput.knob.onValueChange = [this]() { UpdateValueLabel(mInput); };
   mOutput.knob.onValueChange = [this]() { UpdateValueLabel(mOutput); };
@@ -113,4 +119,7 @@ void TopBarComponent::resized() {
   const auto output = mOutputKnob.getBounds();
   mStereo.setBounds(output.getX() - 30, output.getCentreY() - 12, 26, 24);
   mTitleBounds = bounds.toFloat();
+  auto os = getLocalBounds().withTrimmedTop(101).withSizeKeepingCentre(210, 26);
+  mOversamplingLabel.setBounds(os.removeFromLeft(116));
+  mOversampling.setBounds(os.reduced(3, 0));
 }

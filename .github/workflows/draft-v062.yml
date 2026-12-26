@@ -1,4 +1,4 @@
-name: PNAM Player 0.6.2 draft
+name: PNAM Player 0.6.2 build
 
 on:
   push:
@@ -24,15 +24,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Create the 0.6.2 draft
+      - name: Prepare the 0.6.2 release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           grep -Fx 'project(NamParametricPlugin VERSION 0.6.2)' CMakeLists.txt
           if gh release view v0.6.2 --json isDraft --jq .isDraft > draft-state; then
-            test "$(cat draft-state)" = true
-            gh release edit v0.6.2 --draft --target "$GITHUB_SHA" --notes-file docs/release-0.6.2.md
+            if test "$(cat draft-state)" = true; then
+              gh release edit v0.6.2 --draft --target "$GITHUB_SHA" --notes-file docs/release-0.6.2.md
+            else
+              echo 'Replacing assets on the existing published release.'
+            fi
           else
             gh release create v0.6.2 --draft --target "$GITHUB_SHA" --title 'PNAM Player 0.6.2' --notes-file docs/release-0.6.2.md
           fi
@@ -190,10 +193,12 @@ jobs:
             esac
             assets+=("$asset")
           done
-          test "$(gh release view v0.6.2 --json isDraft --jq .isDraft)" = true
-          test "$(gh release view v0.6.2 --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
+          state="$(gh release view v0.6.2 --json isDraft --jq .isDraft)"
+          if test "$state" = true; then
+            test "$(gh release view v0.6.2 --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
+          fi
           gh release upload v0.6.2 "${assets[@]}" --clobber
-          test "$(gh release view v0.6.2 --json isDraft --jq .isDraft)" = true
+          test "$(gh release view v0.6.2 --json isDraft --jq .isDraft)" = "$state"
           for asset in "${assets[@]}"; do
             name="${asset##*/}"
             size="$(stat -c '%s' "$asset")"

@@ -351,3 +351,9 @@ See [LICENSE](LICENSE), [CREDITS.md](CREDITS.md) and
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). The open-source JUCE
 builds use AGPLv3; component licenses and notices are retained. The Tone
 Scientist branding is separate from the software licenses.
+
+### Oversampling (0.6.1)
+
+Choose OFF, 2x, 4x, 8x, 16x or 32x from the main panel. Settings offers the same Minimum Phase, Linear Phase Short and Linear Phase Long filters as NAM On Steroids and an Oversampling multicore toggle (enabled by default). The same configuration applies to realtime and offline rendering. Both static and parametric models are supported, including Full/Lite, HyperA2, FiLMA2 and Favero PNAM v1.
+
+The engine aligns its rendering rate to an integer multiple of the model's native rate, as in NAM On Steroids. Independent native-rate phase histories preserve neural timing; moving parameters are propagated to all phases at the existing native-rate update cadence. With multicore disabled those phases are processed serially. Worker creation and model preparation happen outside the audio callback. At high factors, CPU and memory requirements increase. Filter latency is reported to the host; changing oversampling settings rebuilds the model state asynchronously and may cause a brief transition. OFF retains the previous Lanczos sample-rate conversion path.
