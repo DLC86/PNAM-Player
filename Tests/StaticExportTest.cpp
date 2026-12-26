@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <bit>
+#include <cstdint>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -8,6 +10,7 @@
 #include <juce_audio_devices/juce_audio_devices.h>
 
 #include "DSP/ControlValueText.h"
+#include "DSP/CompactNamJson.h"
 #include "NamParametricPluginProcessor.h"
 #include "UI/ModelBarComponent.h"
 #include "get_dsp.h"
@@ -26,6 +29,48 @@ using Processor = NamParametricPluginAudioProcessor;
 
 void Check(bool condition, const std::string& message) {
   if (!condition) throw std::runtime_error(message);
+}
+
+void TestCompactNamJson() {
+  using namparametric::dsp::CompactNamJson;
+  Json weights = Json::array();
+  std::uint32_t bits = 0x12345678u;
+  std::vector<std::uint32_t> expected;
+  for (int i = 0; i < 2048; ++i) {
+    bits = bits * 1664525u + 1013904223u;
+    const float value = std::bit_cast<float>(bits);
+    if (!std::isfinite(value)) continue;
+    weights.push_back(value);
+    expected.push_back(bits);
+  }
+  weights.push_back(-0.0f);
+  expected.push_back(std::bit_cast<std::uint32_t>(-0.0f));
+  const double precise = 1.2345678901234567;
+  const Json child = {{"architecture", "WaveNet"}, {"config", {{"scale", precise}}},
+                      {"weights", weights}};
+  const Json model = {{"architecture", "SlimmableContainer"},
+                      {"config", {{"submodels", Json::array({{{"model", child}}})}}},
+                      {"weights", Json::array()},
+                      {"metadata", {{"value", precise}, {"weights", {precise}}}}};
+  const auto text = CompactNamJson(model);
+  Check(text.find('\n') == std::string::npos && text.find(": ") == std::string::npos &&
+            text.find(", ") == std::string::npos, "NAM JSON is not compact");
+  const auto decoded = Json::parse(text);
+  const auto& decodedChild = decoded.at("config").at("submodels").at(0).at("model");
+  const auto& decodedWeights = decodedChild.at("weights");
+  for (size_t i = 0; i < expected.size(); ++i)
+    Check(std::bit_cast<std::uint32_t>(decodedWeights.at(i).get<float>()) == expected[i],
+          "Compact weight did not round-trip as float32");
+  Check(decodedChild.at("config").at("scale").get<double>() == precise &&
+            decoded.at("metadata").at("value").get<double>() == precise,
+        "Compact export changed non-weight precision");
+  const Json mixed = {{"architecture", "WaveNet"}, {"config", Json::object()},
+                      {"weights", Json::array({0.10000000149011612, precise})}};
+  const auto mixedText = CompactNamJson(mixed);
+  const auto mixedJson = Json::parse(mixedText);
+  Check(mixedJson.at("weights").at(0).get<float>() == 0.1f &&
+            mixedJson.at("weights").at(1).get<double>() == precise &&
+            mixedText.size() < mixed.dump().size(), "Weight precision was not compacted safely");
 }
 
 // Self-contained, deterministic models: no trainer, Python or downloaded model is
@@ -476,8 +521,10 @@ void TestSnapshotAndFiles(const std::filesystem::path& directory) {
   const auto result = Processor::ExportStaticModel(*snapshot, destination);
   Check(result.wasOk(), result.getErrorMessage().toStdString());
   const auto saved = Json::parse(destination.loadFileAsString().toStdString());
-  Check(saved ==
-            NamModelEngine::BakeStaticModel(original, std::vector<float>{6.5f, 1, 2}, "Pedal.pnam"),
+  const auto expected = NamModelEngine::BakeStaticModel(original, std::vector<float>{6.5f, 1, 2}, "Pedal.pnam");
+  const auto exportedText = destination.loadFileAsString().toStdString();
+  Check(exportedText == namparametric::dsp::CompactNamJson(expected) &&
+            saved == Json::parse(namparametric::dsp::CompactNamJson(expected)),
         "Export used later controls or re-read the source from disk");
   auto invalid = *snapshot;
   invalid.values.clear();
@@ -572,6 +619,7 @@ int main(int argc, const char* const* argv) {
     TestBaking(directory);
     TestStaticOutputModeStability(directory);
     TestControlValueFormatting();
+    TestCompactNamJson();
     TestSnapshotAndFiles(directory);
     TestDcBlocker(directory);
     TestControlTransitions(directory, MakeHyper(3, false), MakeA2(false));

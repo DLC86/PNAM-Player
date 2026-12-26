@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include "DSP/ControlValueText.h"
+#include "DSP/CompactNamJson.h"
 #include <chrono>
 #include <cmath>
 
@@ -910,7 +911,7 @@ juce::Result NamParametricPluginAudioProcessor::ExportStaticModel(
       return juce::Result::fail("Choose a different filename to preserve the parametric model.");
     const auto model = namparametric::dsp::NamModelEngine::BakeStaticModel(
         *snapshot.source, snapshot.values, snapshot.sourceFile.getFileName().toStdString());
-    const auto text = model.dump(2);
+    const auto text = namparametric::dsp::CompactNamJson(model);
     // A failed write leaves an existing destination intact.
     juce::TemporaryFile temporary(destination);
     {
