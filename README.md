@@ -1,5 +1,7 @@
 # PNAM Player
 
+**[PNAM File Specification](PNAM_FILE_SPECIFICATION.md)** — Technical reference for the `.pnam` model format, architectures, weights, controls, and Linear Volume.
+
 **The Tone Scientist · Version 0.5.6**
 
 PNAM Player is an open-source JUCE-based Neural Amp Modeler player for static
