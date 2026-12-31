@@ -46,6 +46,50 @@ void Compare(const std::vector<float>& actual, const std::vector<float>& expecte
   std::cout << "PyTorch parity max_error=" << maximum << '\n';
 }
 
+void TestHiddenActivations(const std::filesystem::path& directory, const nlohmann::json& original,
+                           const std::vector<float>& input) {
+  const auto packedPath = directory / "activation-packed.pnam";
+  const auto singlePath = directory / "activation-single.pnam";
+  const auto bakedPath = directory / "activation-baked.nam";
+  for (const char* acoustic : {"LeakyReLU", "Fasttanh"})
+    for (const char* activation : {"ReLU", "LeakyReLU", "SiLU", "Softplus", "GELU", "Tanh",
+                                   "Fasttanh", "Mish", "ELU", "Sine"}) {
+      auto packed = original;
+      packed["architecture"] = "ParametricSlimmableContainer";
+      packed["config"]["hypernet"]["activation"] = activation;
+      for (auto& branch : packed["config"]["submodels"]) {
+        auto& config = branch["config"];
+        config["hypernet"]["activation"] = activation;
+        if (std::string(acoustic) == "Fasttanh")
+          for (auto& act : config["layers"][0]["activation"]) act = {{"type", "Fasttanh"}};
+      }
+      { std::ofstream file(packedPath); file << packed; }
+      for (const auto size : {ModelSize::Lite, ModelSize::Full}) {
+        const auto& branch = packed["config"]["submodels"][size == ModelSize::Lite ? 0 : 1];
+        auto single = packed;
+        single["architecture"] = branch["architecture"];
+        single["config"] = branch["config"];
+        single["weights"] = nlohmann::json::array();
+        const auto offset = branch["weight_offset"].get<size_t>();
+        for (size_t i=0; i<branch["weight_count"].get<size_t>(); ++i)
+          single["weights"].push_back(packed["weights"][offset+i]);
+        { std::ofstream file(singlePath); file << single; }
+        NamModelEngine a, b, baked;
+        std::string error;
+        Check(a.LoadModel(packedPath.string(),error,size),error);
+        Check(b.LoadModel(singlePath.string(),error,size),error);
+        const std::vector<float> settings{2,1};
+        Check(a.SetParameterValues(settings) && b.SetParameterValues(settings), "Control update failed");
+        const auto expected = Render(a,input);
+        Compare(Render(b,input),expected);
+        { std::ofstream file(bakedPath); file << NamModelEngine::BakeStaticModel(single,settings,"activation.pnam"); }
+        Check(baked.LoadModel(bakedPath.string(),error,size),error);
+        Compare(Render(baked,input),expected);
+      }
+    }
+  for (const auto& path : {packedPath,singlePath,bakedPath}) std::filesystem::remove(path);
+}
+
 void TestOutputVolume(const std::filesystem::path& directory, const nlohmann::json& base,
                       const std::vector<float>& input) {
   const nlohmann::json curve = {{"schema_version",1},{"name","Volume"},{"index",1},
@@ -367,6 +411,7 @@ int main(int argc, const char* const* argv) {
         }
       }
     }
+    TestHiddenActivations(directory, Read(directory / "hyper_a2_low_rank.nam"), input);
     TestMalformedFiles(directory, Read(directory / "hyper_a2_low_rank.nam"));
     TestOutputVolume(directory, Read(directory / "hyper_a2_low_rank.nam"), input);
     TestFilm(directory, Read(directory / "hyper_a2_low_rank.nam"), input);
