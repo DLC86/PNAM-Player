@@ -53,11 +53,33 @@ void TestHiddenActivations(const std::filesystem::path& directory, const nlohman
   const auto bakedPath = directory / "activation-baked.nam";
   for (const char* acoustic : {"LeakyReLU", "Fasttanh"})
     for (const char* activation : {"ReLU", "LeakyReLU", "SiLU", "Softplus", "GELU", "Tanh",
-                                   "Fasttanh", "Mish", "ELU", "Sine"}) {
+                                   "Fasttanh", "Mish", "ELU", "Sine", "LearnablePReLU", "ParametricSwish",
+                                   "ParametricSoftplus", "AdaptiveTanh", "Rational", "Spline"}) {
       auto packed = original;
       packed["architecture"] = "ParametricSlimmableContainer";
       packed["config"]["hypernet"]["activation"] = activation;
+      const std::string name=activation;
+      const std::vector<float> coeff = name=="LearnablePReLU" ? std::vector<float>{.35f}
+        : name=="ParametricSwish" || name=="ParametricSoftplus" ? std::vector<float>{.6f}
+        : name=="AdaptiveTanh" ? std::vector<float>{.9f,.6f}
+        : name=="Rational" ? std::vector<float>{.9f,.1f,.3f}
+        : name=="Spline" ? std::vector<float>{.1f,-.2f,.3f,.1f,-.1f} : std::vector<float>{};
+      packed["weights"]=nlohmann::json::array();
       for (auto& branch : packed["config"]["submodels"]) {
+        const auto offset=branch["weight_offset"].get<size_t>();
+        const auto count=branch["weight_count"].get<size_t>();
+        auto weights=original["weights"].get<std::vector<float>>();
+        std::vector<float> values(weights.begin()+offset,weights.begin()+offset+count);
+        size_t cursor=branch["base_weight_count"].get<size_t>();
+        int in=3; // fixture: one continuous and a two-position switch
+        for(int hidden : branch["config"]["hypernet"]["hidden_sizes"].get<std::vector<int>>()) {
+          cursor+=hidden*(in+1);
+          values.insert(values.begin()+cursor,coeff.begin(),coeff.end());
+          cursor+=coeff.size(); in=hidden;
+        }
+        branch["weight_offset"]=packed["weights"].size();
+        branch["weight_count"]=values.size();
+        for(float v:values) packed["weights"].push_back(v);
         auto& config = branch["config"];
         config["hypernet"]["activation"] = activation;
         if (std::string(acoustic) == "Fasttanh")
